@@ -63,15 +63,15 @@ import numpy as np
 
 @dataclass
 class LearnerTransition:
-    obs: np.ndarray              # shape: (D,), float32 — encode_baseline(s_t, me)
-    action_mask: np.ndarray      # shape: (50,), bool — eng.legal_mask(s_t)
-    action: int                  # scalar in [0, 49] chosen by learner at t
-    log_prob: float              # log pi_old(action | obs) under masked distribution
-    value: float                 # V_old(obs) predicted at decision t
-    reward: float                # accumulated reward from t until learner's next decision (or game end)
-    terminated: bool             # True when eng.is_over(s_{t+1}) is True
-    truncated: bool              # True only if externally cut off before eng.is_over(s_{t+1})
-    next_obs: np.ndarray         # shape: (D,), float32 — encode_baseline(s_{t+1}, me)
+    obs: np.ndarray # shape: (D,), float32 — encode_baseline(s_t, me)
+    action_mask: np.ndarray # shape: (50,), bool — eng.legal_mask(s_t)
+    action: int # scalar in [0, 49] chosen by learner at t
+    log_prob: float # log pi_old(action | obs) under masked distribution
+    value: float # V_old(obs) predicted at decision t
+    reward: float # accumulated reward from t until learner's next decision (or game end)
+    terminated: bool # True when eng.is_over(s_{t+1}) is True
+    truncated: bool # True only if externally cut off before eng.is_over(s_{t+1})
+    next_obs: np.ndarray # shape: (D,), float32 — encode_baseline(s_{t+1}, me)
     next_action_mask: np.ndarray # shape: (50,), bool — eng.legal_mask(s_{t+1}) (all False if over)
 ```
 
@@ -93,23 +93,23 @@ import torch
 @dataclass
 class RolloutBatch:
     # Populated by Collector (#18) — shape (M, N, ...)
-    obs: torch.Tensor              # (M, N, D), float32
-    action_masks: torch.Tensor     # (M, N, 50), bool
-    actions: torch.Tensor          # (M, N), int64
-    log_probs: torch.Tensor        # (M, N), float32
-    rewards: torch.Tensor          # (M, N), float32
-    terminated: torch.Tensor       # (M, N), bool
-    truncated: torch.Tensor        # (M, N), bool
-    values: torch.Tensor           # (M, N), float32
+    obs: torch.Tensor # (M, N, D), float32
+    action_masks: torch.Tensor # (M, N, 50), bool
+    actions: torch.Tensor # (M, N), int64
+    log_probs: torch.Tensor # (M, N), float32
+    rewards: torch.Tensor # (M, N), float32
+    terminated: torch.Tensor # (M, N), bool
+    truncated: torch.Tensor # (M, N), bool
+    values: torch.Tensor # (M, N), float32
 
     # Bootstrap state after step M-1 — shape (N, ...)
-    next_obs: torch.Tensor         # (N, D), float32
-    next_terminated: torch.Tensor  # (N,), bool
-    next_truncated: torch.Tensor   # (N,), bool
+    next_obs: torch.Tensor # (N, D), float32
+    next_terminated: torch.Tensor # (N,), bool
+    next_truncated: torch.Tensor # (N,), bool
 
     # Populated by GAE (#20) — shape (M, N)
-    advantages: torch.Tensor | None = None  # (M, N), float32 (normalized per minibatch in Update)
-    returns: torch.Tensor | None = None     # (M, N), float32 (advantages + values)
+    advantages: torch.Tensor | None = None # (M, N), float32 (normalized per minibatch in Update)
+    returns: torch.Tensor | None = None # (M, N), float32 (advantages + values)
 ```
 
 ---
@@ -134,8 +134,8 @@ class ActorCriticPolicy(Protocol):
 
     def act(
         self,
-        obs: torch.Tensor,          # (B, D), float32
-        action_mask: torch.Tensor,  # (B, 50), bool
+        obs: torch.Tensor, # (B, D), float32
+        action_mask: torch.Tensor, # (B, 50), bool
         deterministic: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """
@@ -150,9 +150,9 @@ class ActorCriticPolicy(Protocol):
 
     def evaluate_actions(
         self,
-        obs: torch.Tensor,          # (B, D), float32
-        action_mask: torch.Tensor,  # (B, 50), bool
-        actions: torch.Tensor,      # (B,), int64
+        obs: torch.Tensor, # (B, D), float32
+        action_mask: torch.Tensor, # (B, 50), bool
+        actions: torch.Tensor, # (B,), int64
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Scores previously taken actions under current parameters.
@@ -209,9 +209,9 @@ class Player(Protocol):
 
     def select_actions(
         self,
-        obs: np.ndarray,          # (B, D), float32
-        action_mask: np.ndarray,  # (B, 50), bool
-    ) -> np.ndarray:              # (B,), int64 — guaranteed legal (action_mask[b, a[b]] is True)
+        obs: np.ndarray, # (B, D), float32
+        action_mask: np.ndarray, # (B, 50), bool
+    ) -> np.ndarray: # (B,), int64 — guaranteed legal (action_mask[b, a[b]] is True)
         ...
 ```
 
@@ -250,35 +250,35 @@ class RunConfig:
 
     # --- Monopoly Engine & Observation ---
     num_actions: int = 50
-    max_rounds: int = 200                              # Game ends at max_rounds * 2 player turns
-    auto_single_action: bool = True                    # Engine auto-steps forced actions
+    max_rounds: int = 200 # Game ends at max_rounds * 2 player turns
+    auto_single_action: bool = True # Engine auto-steps forced actions
     obs_groups: tuple[str, ...] = ("core", "bank", "exposure")
-    hidden_dim: int = 256                              # MLP width for separate actor/critic
+    hidden_dim: int = 256 # MLP width for separate actor/critic
 
     # --- Vectorized Rollout (Detail #1) ---
-    num_envs: int = 8                                  # N parallel Engine instances
-    num_steps: int = 128                               # M learner decisions per env per rollout
+    num_envs: int = 8 # N parallel Engine instances
+    num_steps: int = 128 # M learner decisions per env per rollout
     total_timesteps: int = 1_000_000
 
     # --- Core PPO Hyperparameters (Details #2–#13) ---
     learning_rate: float = 2.5e-4
-    anneal_lr: bool = True                             # Detail #4: linear decay to 0
-    gamma: float = 0.99                                # Detail #5: discount factor
-    gae_lambda: float = 0.95                           # Detail #5: GAE lambda
-    num_minibatches: int = 4                           # Detail #6: minibatch size = (N * M) // 4
-    update_epochs: int = 4                             # Detail #6: K epochs per rollout
-    norm_adv: bool = True                              # Detail #7: per-minibatch advantage norm
-    clip_coef: float = 0.2                             # Detail #8: surrogate clip epsilon
-    clip_vloss: bool = True                            # Detail #9: clipped value function loss
-    ent_coef: float = 0.01                             # Detail #10: entropy coefficient c_2
-    vf_coef: float = 0.5                               # Detail #10: value loss coefficient c_1
-    max_grad_norm: float = 0.5                         # Detail #11: global L2 grad norm clip
-    adam_eps: float = 1e-5                             # Detail #3: Adam epsilon
-    target_kl: float | None = None                     # Detail #12: optional KL early-stop
+    anneal_lr: bool = True # Detail #4: linear decay to 0
+    gamma: float = 0.99 # Detail #5: discount factor
+    gae_lambda: float = 0.95 # Detail #5: GAE lambda
+    num_minibatches: int = 4 # Detail #6: minibatch size = (N * M) // 4
+    update_epochs: int = 4 # Detail #6: K epochs per rollout
+    norm_adv: bool = True # Detail #7: per-minibatch advantage norm
+    clip_coef: float = 0.2 # Detail #8: surrogate clip epsilon
+    clip_vloss: bool = True # Detail #9: clipped value function loss
+    ent_coef: float = 0.01 # Detail #10: entropy coefficient c_2
+    vf_coef: float = 0.5 # Detail #10: value loss coefficient c_1
+    max_grad_norm: float = 0.5 # Detail #11: global L2 grad norm clip
+    adam_eps: float = 1e-5 # Detail #3: Adam epsilon
+    target_kl: float | None = None # Detail #12: optional KL early-stop
 
     # --- Evaluation ---
     eval_interval_updates: int = 25
-    eval_episodes: int = 100                           # 50 games as seat 0 + 50 games as seat 1
+    eval_episodes: int = 100 # 50 games as seat 0 + 50 games as seat 1
 
     @property
     def batch_size(self) -> int:
