@@ -230,3 +230,6 @@ checkpoints/
 *.pt
 *.pth
 *.ckpt
+
+# Private notes (raw chat exports etc.)
+notes_material/private/
