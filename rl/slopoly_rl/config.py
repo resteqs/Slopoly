@@ -28,7 +28,7 @@ class RunConfig:
     git_commit: str = field(default_factory=lambda: _current_git_commit()[0])
     git_dirty: bool = field(default_factory=lambda: _current_git_commit()[1])
     engine_version: str = ENGINE_VERSION
-    
+
     # --- Monopoly Engine & Observation ---
     num_actions: int = 50
     max_rounds: int = 200  # Game ends at max_rounds * 2 player turns
@@ -83,17 +83,17 @@ class RunConfig:
 
     def __post_init__(self) -> None:
         if self.num_envs <= 0:
-            raise ValueError(f"The given number of parallel environments must be positive")
+            raise ValueError("The number of parallel environments must be positive")
         if self.num_steps <= 0:
-            raise ValueError(f"The given number of update steps must be positive")
+            raise ValueError("The number of update steps must be positive")
         if self.num_minibatches <= 0:
-            raise ValueError(f"The given number of minibatches must be positive")
+            raise ValueError("The number of minibatches must be positive")
         if self.total_timesteps <= 0:
-            raise ValueError(f"The given number of timesteps must be positive")
+            raise ValueError("The number of timesteps must be positive")
         if self.batch_size % self.num_minibatches != 0:
-            raise ValueError(f"The given batch size is not divisible by the given number of minibatches")
+            raise ValueError("Batchsize must be divisible by number of minibatches")
         if self.eval_episodes % 2 != 0:
-            raise ValueError(f"The number of evaluation episodes must be divisible by 2")
+            raise ValueError(f"The number of eval episodes must be divisible by 2")
 
 
 def seed_everything(cfg: RunConfig) -> None:
