@@ -55,7 +55,7 @@ class ActorCritic(nn.Module):
 
     def get_value(self, obs: torch.Tensor) -> torch.Tensor:
         """State value V(s), shape (B,)."""
-          # squeeze to remove the last dimension, so that the output shape is (B,) instead of (B, 1)
+        # squeeze to remove the last dimension, so that the output shape is (B,) instead of (B, 1)
         return self.critic(obs).squeeze(-1)
 
     def act(
@@ -73,9 +73,11 @@ class ActorCritic(nn.Module):
             actions = dist.sample()
         return actions, dist.log_prob(actions), dist.entropy(), self.get_value(obs)
 
-    # this function is used by the PPO update to evaluate how likely the action we took back then 
+    # this function is used by the PPO update to evaluate how likely the action we took back then
     # is under the current weights
-    def evaluate_actions(self, obs: torch.Tensor, action_mask: torch.Tensor, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def evaluate_actions(
+        self, obs: torch.Tensor, action_mask: torch.Tensor, actions: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Score already taken actions under current weights. Returns (log_probs, entropy, values), each (B,)."""
         dist = self._distribution(obs, action_mask)
         return dist.log_prob(actions), dist.entropy(), self.get_value(obs)
