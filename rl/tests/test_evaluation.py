@@ -15,16 +15,15 @@ from monopoly.actions import (
     USE_JAIL_CARD,
 )
 from monopoly.encode import encode_baseline
+from slopoly_rl.config import RunConfig
 from slopoly_rl.evaluation import (
-    BuyAndBuildPlayer,
-    BuyOnlyPlayer,
-    RandomPlayer,
     default_eval_seeds,
     evaluate_against_baselines,
     evaluate_matchup,
     format_eval_table,
     win_rate_ci,
 )
+from slopoly_rl.players import BuyAndBuildPlayer, BuyOnlyPlayer, RandomPlayer
 
 
 def _dummy_obs(batch_size: int) -> np.ndarray:
@@ -177,3 +176,8 @@ def test_evaluate_against_baselines_and_table_format():
 
     with pytest.raises(ValueError):
         default_eval_seeds(3)
+
+    assert RunConfig.eval_games == 1_000
+    assert RunConfig.eval_seed == 100_042
+    with pytest.raises(ValueError):
+        RunConfig(eval_games=3)

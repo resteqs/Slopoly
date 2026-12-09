@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 import random
 import subprocess
 import numpy as np
-import torch
 from monopoly import ENGINE_VERSION
 
 
@@ -60,6 +59,8 @@ class RunConfig:
     # --- Evaluation ---
     eval_interval_updates: int = 25
     eval_episodes: int = 100  # 50 games as seat 0 + 50 games as seat 1
+    eval_games: int = 1_000  # full offline evaluation (500 as seat 0 + 500 as seat 1)
+    eval_seed: int = 100_042  # fixed base seed for standalone evaluation harness
 
     @property
     def batch_size(self) -> int:
@@ -94,10 +95,14 @@ class RunConfig:
             raise ValueError("Batchsize must be divisible by number of minibatches")
         if self.eval_episodes % 2 != 0:
             raise ValueError(f"The number of eval episodes must be divisible by 2")
+        if self.eval_games <= 0 or self.eval_games % 2 != 0:
+            raise ValueError("eval_games must be a positive even integer")
 
 
 def seed_everything(cfg: RunConfig) -> None:
     """Call once at entrypoint startup before creating engines or networks."""
+    import torch
+
     random.seed(cfg.seed)
     np.random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)

@@ -293,6 +293,8 @@ class RunConfig:
     # --- Evaluation ---
     eval_interval_updates: int = 25
     eval_episodes: int = 100  # 50 games as seat 0 + 50 games as seat 1
+    eval_games: int = 1_000  # full offline evaluation (500 as seat 0 + 500 as seat 1)
+    eval_seed: int = 100_042  # fixed base seed for standalone evaluation harness
 
     @property
     def batch_size(self) -> int:
