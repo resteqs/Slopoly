@@ -8,6 +8,7 @@ cd engine && uv sync && uv run pytest     # Python engine
 cd rl && uv sync && uv run pytest         # RL code (installs the engine, CPU torch, wandb)
 cd viewer && npm install && npm run dev   # replay viewer
 ```
+On Intel macOS (`x86_64`), see [rl/README.md](rl/README.md#intel-macos-x86_64) to run `rl/` inside the Linux [`.devcontainer/`](.devcontainer/devcontainer.json).
 Agent skills (`mentoring-juniors`, `grill-me`, `grilling`, `to-tickets`, `diagnosing-bugs`) are committed in
 `.agents/skills/` (pinned in `skills-lock.json`). To update them: `npx skills update`.
 
