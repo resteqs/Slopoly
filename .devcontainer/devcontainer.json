@@ -1,0 +1,26 @@
+{
+  "name": "Slopoly RL (Linux)",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "workspaceFolder": "/workspace",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "mounts": [
+    "source=slopoly-rl-venv,target=/workspace/rl/.venv,type=volume",
+    "source=slopoly-engine-venv,target=/workspace/engine/.venv,type=volume",
+    "source=slopoly-uv-cache,target=/root/.cache/uv,type=volume"
+  ],
+  "postCreateCommand": "cd /workspace/rl && uv sync --frozen",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "charliermarsh.ruff"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/workspace/rl/.venv/bin/python"
+      }
+    }
+  }
+}

@@ -17,6 +17,27 @@ cd rl && uv sync && uv run pytest
 `torch==2.15.0` and `wandb`. On Linux/Windows torch comes from the PyTorch CPU index (no CUDA download);
 on macOS it is the normal PyPI wheel (CPU + MPS).
 
+### Intel macOS (`x86_64`)
+PyTorch no longer ships `macosx_*_x86_64` wheels for `torch==2.15.0` (macOS wheels are Apple Silicon `arm64` only). To run `rl/` locally on an Intel Mac using the existing `rl/uv.lock` (`torch==2.15.0+cpu`) without modifying `rl/pyproject.toml`:
+
+- **VS Code / Cursor Dev Container:** run **Dev Containers: Reopen in Container** (uses [`.devcontainer/`](../.devcontainer/devcontainer.json) to run native Linux `x86_64` and runs `cd rl && uv sync --frozen`).
+- **Plain Docker CLI:** from the repo root, build and enter the container (named volumes keep Linux `.venv` binaries separate from macOS and cache `uv` downloads):
+  ```bash
+  docker build -t slopoly-rl -f .devcontainer/Dockerfile .
+  docker run --rm -it \
+    -v "$PWD:/workspace" \
+    -v slopoly-rl-venv:/workspace/rl/.venv \
+    -v slopoly-engine-venv:/workspace/engine/.venv \
+    -v slopoly-uv-cache:/root/.cache/uv \
+    -w /workspace slopoly-rl bash
+  ```
+  Then inside the container:
+  ```bash
+  cd rl && uv sync --frozen && uv run pytest && uvx ruff@0.17.4 format --check .
+  ```
+
+Note that `engine/` has no `torch` dependency and still runs natively on Intel macOS (`cd engine && uv sync && uv run pytest`).
+
 ## Module map
 Package `slopoly_rl/`: one module per component, so owners don't edit the same files. Section names refer to
 [docs/rl_interfaces.md](../docs/rl_interfaces.md) (#17).
