@@ -6,6 +6,7 @@ import numpy as np
 
 from slopoly_rl.config import RunConfig
 # from slopoly_rl.xxx import Player
+# from slopoly_rl.network import ActorCriticPolicy
 
 from monopoly import RulesConfig, Engine
 from monopoly.encode import encode_baseline
@@ -65,10 +66,13 @@ class RolloutCollector:
         # Configure params that are fixed across collect steps
         self.cfg = cfg
         self.N = self.cfg.num_envs
+        self.M = self.cfg.num_steps
+
         self.rules = RulesConfig(
             max_rounds=self.cfg.max_rounds,
             auto_single_action=self.cfg.auto_single_action,
         )
+
         self.engines = [Engine(self.rules) for _ in range(self.N)]
         self.reward_fn = reward_fn
 
@@ -80,10 +84,132 @@ class RolloutCollector:
             self.engines[i].reset_auto(int(self.rngs[i].integers(0, 2**31)))[0]
             for i in range(self.N)
         ]
+
         self.me = [int(self.rngs[i].integers(0, 2)) for i in range(self.N)]
 
-    def collect(self):
-        pass
+        self.D = encode_baseline(
+            self.states[0], self.me[0], self.cfg.obs_groups, self.cfg.max_rounds
+        ).shape[0]
+
+    def collect(self, policy, opponent) -> RolloutBatch:
+
+        # Allocate buffers
+        obs_buf = torch.zeros((self.M, self.N, self.D), dtype=torch.float32)
+        action_masks_buf = torch.zeros(
+            (self.M, self.N, self.cfg.num_actions), dtype=torch.bool
+        )
+        actions_buf = torch.zeros((self.M, self.N), dtype=torch.int64)
+        log_probs_buf = torch.zeros((self.M, self.N), dtype=torch.float32)
+        rewards_buf = torch.zeros((self.M, self.N), dtype=torch.float32)
+        terminated_buf = torch.zeros((self.M, self.N), dtype=torch.bool)
+        truncated_buf = torch.zeros((self.M, self.N), dtype=torch.bool)
+        values_buf = torch.zeros((self.M, self.N), dtype=torch.float32)
+        next_truncated_buf = torch.zeros((self.N), dtype=torch.bool)
+
+        # If the first turn is the opponent's, let them do all their actions
+        for i in range(self.N):
+            if self.engines[i].current_player(self.states[i]) != self.me[i]:
+                self._advance_opponent(i, opponent, accumulate_reward=False)
+
+        # Main loop that iterates over player turns
+        for t in range(self.M):
+            # Batch all N learner observations and masks
+            obs_batch = torch.from_numpy(
+                np.stack(
+                    [
+                        encode_baseline(
+                            self.states[i],
+                            self.me[i],
+                            self.cfg.obs_groups,
+                            self.cfg.max_rounds,
+                        )
+                        for i in range(self.N)
+                    ]
+                )
+            )
+
+            mask_batch = torch.from_numpy(
+                np.stack(
+                    [self.engines[i].legal_mask(self.states[i]) for i in range(self.N)]
+                )
+            )
+
+            # Forward pass through actor-critic policy (no gradient)
+            with torch.no_grad():
+                act_batch, logp_batch, _entropy, val_batch = policy.act(
+                    obs_batch, mask_batch
+                )
+
+            # Save to buffers
+            obs_buf[t] = obs_batch
+            action_masks_buf[t] = mask_batch
+            actions_buf[t] = act_batch
+            log_probs_buf[t] = logp_batch
+            values_buf[t] = val_batch
+
+            # Play all actions by the policy in each env (i.e. step through learner action transitions)
+            for i in range(self.N):
+                # Set params
+                eng = self.engines[i]
+                s = self.states[i]
+                seat = self.me[i]
+                action = act_batch[i].item()
+
+                # Save the current state for reward calculation later
+                prev_s = s.copy()
+
+                # Let the environment calculate the outcome of the action
+                s, events = eng.step_auto(s, action)
+
+                # Calculate the reward
+                r_total = self.reward_fn(prev_s, action, events, s, seat, eng)
+
+                # Update the state
+                self.states[i] = s
+
+                # Let the opponent do their turn and add the reward to the total
+                r_total += self._advance_opponent(i, opponent, accumulate_reward=True)
+
+                # Check if the trajectory is finished (i.e. game is finished)
+                terminated = eng.is_over(self.states[i])
+
+                # Save to buffers
+                rewards_buf[t, i] = r_total
+                terminated_buf[t, i] = terminated
+
+                # Reset this env if the game finished
+                if terminated:
+                    self._reset_env(i, opponent)
+
+        # Setup state for step M-1 for next rollout collections
+        next_terminated_buf = terminated_buf[self.M - 1]
+        next_obs_buf = torch.from_numpy(
+            np.stack(
+                [
+                    encode_baseline(
+                        self.states[i],
+                        self.me[i],
+                        self.cfg.obs_groups,
+                        self.cfg.max_rounds,
+                    )
+                    for i in range(self.N)
+                ]
+            )
+        )
+
+        return RolloutBatch(
+            obs_buf,
+            action_masks_buf,
+            actions_buf,
+            log_probs_buf,
+            rewards_buf,
+            terminated_buf,
+            truncated_buf,
+            values_buf,
+            next_obs_buf,
+            next_terminated_buf,
+            next_truncated_buf,
+        )
 
     def _advance_opponent(self, i: int, opponent, accumulate_reward: bool):
         """Performs all actions of the opponent until their turn ends"""
