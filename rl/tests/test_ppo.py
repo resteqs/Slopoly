@@ -22,6 +22,7 @@ def test_unclipped_inside_range():
     assert torch.isclose(loss, torch.tensor(-0.9))
     assert clip_frac.item() == 0.0
 
+
 def _fake_batch(M=4, N=2, D=10, seed=0):
     g = torch.Generator().manual_seed(seed)
     obs = torch.randn(M, N, D, generator=g)
@@ -29,7 +30,9 @@ def _fake_batch(M=4, N=2, D=10, seed=0):
     masks[..., 0] = True  # guarantee at least one legal action
     actions = torch.argmax(masks.float(), dim=-1)  # a legal action per step
     return SimpleNamespace(
-        obs=obs, action_masks=masks, actions=actions,
+        obs=obs,
+        action_masks=masks,
+        actions=actions,
         log_probs=torch.randn(M, N, generator=g) * 0.1,
         rewards=torch.randn(M, N, generator=g),
         terminated=torch.zeros(M, N, dtype=torch.bool),
@@ -49,5 +52,12 @@ def test_ppo_update_runs_and_returns_diagnostics():
     policy = ActorCritic(obs_dim=10, num_actions=50, hidden_dim=32)
     opt = torch.optim.Adam(policy.parameters(), lr=cfg.learning_rate, eps=cfg.adam_eps)
     diags = ppo_update(policy, opt, _fake_batch(), cfg, torch.device("cpu"))
-    for key in ["policy_loss", "value_loss", "entropy", "approx_kl", "clip_fraction", "explained_variance"]:
+    for key in [
+        "policy_loss",
+        "value_loss",
+        "entropy",
+        "approx_kl",
+        "clip_fraction",
+        "explained_variance",
+    ]:
         assert key in diags and torch.isfinite(torch.tensor(diags[key]))
