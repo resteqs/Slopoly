@@ -15,7 +15,16 @@ from monopoly.actions import (
     USE_JAIL_CARD,
 )
 from monopoly.encode import encode_baseline
-from slopoly_rl.evaluation import BuyAndBuildPlayer, BuyOnlyPlayer, RandomPlayer
+from slopoly_rl.evaluation import (
+    BuyAndBuildPlayer,
+    BuyOnlyPlayer,
+    RandomPlayer,
+    default_eval_seeds,
+    evaluate_against_baselines,
+    evaluate_matchup,
+    format_eval_table,
+    win_rate_ci,
+)
 
 
 def _dummy_obs(batch_size: int) -> np.ndarray:
@@ -111,3 +120,60 @@ def test_scripted_players_complete_real_monopoly_game():
         state, _ = eng.step_auto(state, action)
 
     assert state.winner in (0, 1, -2)
+
+
+def test_win_rate_ci_known_values():
+    assert win_rate_ci(50, 100) == pytest.approx((0.40383, 0.59617), abs=1e-4)
+    assert win_rate_ci(500, 1000) == pytest.approx((0.46907, 0.53093), abs=1e-4)
+
+    low_100, high_100 = win_rate_ci(100, 100)
+    assert low_100 == pytest.approx(0.96300, abs=1e-4)
+    assert high_100 == pytest.approx(1.0, abs=1e-12)
+
+    low_0, high_0 = win_rate_ci(0, 100)
+    assert low_0 == pytest.approx(0.0, abs=1e-12)
+    assert high_0 == pytest.approx(0.03700, abs=1e-4)
+
+    with pytest.raises(ValueError):
+        win_rate_ci(0, 0)
+    with pytest.raises(ValueError):
+        win_rate_ci(101, 100)
+
+
+def test_evaluate_matchup_metrics_and_reproducibility():
+    rules = RulesConfig(max_rounds=1, auto_single_action=True)
+    res1 = evaluate_matchup(
+        BuyAndBuildPlayer(), BuyOnlyPlayer(), seeds=range(6), rules=rules
+    )
+    res2 = evaluate_matchup(
+        BuyAndBuildPlayer(), BuyOnlyPlayer(), seeds=range(6), rules=rules
+    )
+
+    assert res1 == res2
+    assert res1.opponent == "buy_only"
+    assert res1.n_games == 6
+    assert res1.wins + res1.losses + res1.draws == 6
+    assert res1.turn_limit_rate == pytest.approx(1.0)
+    assert res1.mean_game_length == pytest.approx(2.0)
+    assert 0.0 <= res1.ci_low <= res1.win_rate <= res1.ci_high <= 1.0
+
+    with pytest.raises(ValueError):
+        evaluate_matchup(BuyAndBuildPlayer(), BuyOnlyPlayer(), seeds=[])
+
+
+def test_evaluate_against_baselines_and_table_format():
+    rules = RulesConfig(max_rounds=2, auto_single_action=True)
+    results = evaluate_against_baselines(RandomPlayer(seed=1), n_games=4, rules=rules)
+
+    assert len(results) == 3
+    assert [r.opponent for r in results] == ["random", "buy_only", "buy_and_build"]
+    assert all(r.n_games == 4 for r in results)
+
+    table = format_eval_table("random", results)
+    assert "random" in table
+    assert "buy_only" in table
+    assert "buy_and_build" in table
+    assert "Win rate" in table
+
+    with pytest.raises(ValueError):
+        default_eval_seeds(3)
