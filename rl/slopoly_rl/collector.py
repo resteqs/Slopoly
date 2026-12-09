@@ -6,7 +6,6 @@ import numpy as np
 
 from slopoly_rl.config import RunConfig
 # from slopoly_rl.xxx import Player
-# from slopoly_rl.network import ActorCriticPolicy
 
 from monopoly import RulesConfig, Engine
 from monopoly.encode import encode_baseline
@@ -106,10 +105,13 @@ class RolloutCollector:
         values_buf = torch.zeros((self.M, self.N), dtype=torch.float32)
         next_truncated_buf = torch.zeros((self.N), dtype=torch.bool)
 
-        # If the first turn is the opponent's, let them do all their actions
         for i in range(self.N):
+            # If the first turn is the opponent's, let them do all their actions
             if self.engines[i].current_player(self.states[i]) != self.me[i]:
                 self._advance_opponent(i, opponent, accumulate_reward=False)
+            # If the game ended without the agent deciding anything, reset
+            if self.engines[i].is_over(self.states[i]):
+                self._reset_env(i, opponent)
 
         # Main loop that iterates over player turns
         for t in range(self.M):
@@ -250,11 +252,12 @@ class RolloutCollector:
     def _reset_env(self, i: int, opponent):
         """Resets an environment"""
 
-        opponent.reset([i])
-        self.states[i], _ = self.engines[i].reset_auto(
-            int(self.rngs[i].integers(0, 2**31))
-        )
-        self.me[i] = int(self.rngs[i].integers(0, 2))
+        while self.engines[i].is_over(self.states[i]):
+            opponent.reset([i])
+            self.states[i], _ = self.engines[i].reset_auto(
+                int(self.rngs[i].integers(0, 2**31))
+            )
+            self.me[i] = int(self.rngs[i].integers(0, 2))
 
-        # Play all opponent's moves until it is the agent's turn (if any)
-        self._advance_opponent(i, opponent, accumulate_reward=False)
+            # Play all opponent's moves until it is the agent's turn (if any)
+            self._advance_opponent(i, opponent, accumulate_reward=False)
