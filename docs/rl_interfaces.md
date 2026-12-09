@@ -41,7 +41,7 @@
 | 2 | **Rollout batch** | Tensor shapes, dtypes, and devices handed from Collector to GAE and PPO Update | Collector (`#18`) with GAE (`#20`) |
 | 3 | **Policy** | Network interface for masked action sampling (`act`) and scoring (`evaluate_actions`) | Network (`#19`) with Update (`#21`) |
 | 4 | **Reward** | Reward function signature/signal and terminal vs. `max_rounds` cutoff flags | Reward / GAE (`#20`) |
-| 5 | **Player** | Unified batched agent interface for random bots, scripted bots, checkpoints, and the learner | Evaluation (`#22`) |
+| 5 | **Player** | Unified batched agent interface for random bots, scripted bots, checkpoints, and the learner | Evaluation (`#22`) (Complete) |
 | 6 | **Config** | Complete reproducibility config (seeds, git/engine provenance, rules, PPO hyperparameters) | `#17` (Complete) |
 
 ---
@@ -199,12 +199,14 @@ class ActorCriticPolicy(Protocol):
 ---
 
 ## 5. Player
-* **Owner:** Evaluation (`#22`)
+* **Owner:** Evaluation (`#22`) (Complete)
 * **Provides:** Agents (Random, Scripted, Frozen Checkpoint, Learner) $\rightarrow$ Collector & Arena
 
-> **TODO (`#22`):** Confirm that `select_actions` always operates on batched `(B, D)` inputs and `(B, 50)` masks so random bots, heuristic bots, frozen checkpoints, and the active learner share one fast vectorized path in both self-play rollouts and head-to-head evaluation.
+Confirmed contract:
+- `select_actions` always takes batched `(B, D)` `float32` observations and `(B, 50)` `bool` legal masks and returns `(B,)` `int64` legal action indices (`action_mask[b, actions[b]] == True` for every `b`), sharing one vectorized path across both self-play rollouts (`#18`) and head-to-head evaluation (`#22`).
+- Random and pure-mask scripted baselines (`#22`), frozen checkpoints, and the active learner all conform to this single protocol.
+- Stateless bots/policies implement `reset(env_indices)` as a no-op; stateful players (e.g., future recurrent policies or per-env RNGs) reset only the given `env_indices` (or all envs when `None`).
 
-### Suggested Default
 ```python
 from typing import Protocol
 import numpy as np
