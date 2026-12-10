@@ -196,9 +196,9 @@ class ActorCriticPolicy(Protocol):
 4. **GAE** (`slopoly_rl/gae.py`):
    ```python
    def compute_gae(
-       rewards: torch.Tensor,      # (M, N) batch.rewards
-       values: torch.Tensor,       # (M, N) batch.values
-       terminated: torch.Tensor,   # (M, N) batch.terminated
+       rewards: torch.Tensor,  # (M, N) batch.rewards
+       values: torch.Tensor,  # (M, N) batch.values
+       terminated: torch.Tensor,  # (M, N) batch.terminated
        last_values: torch.Tensor,  # (N,)   policy.get_value(batch.next_obs), under no_grad
        gamma: float,
        gae_lambda: float,
