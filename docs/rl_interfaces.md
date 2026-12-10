@@ -50,9 +50,7 @@
 * **Owner:** Collector (`#18`)
 * **Provides:** Collector $\rightarrow$ Rollout Batch
 
-> **TODO (`#18`):** Confirm how a multi-decision Monopoly turn (`PRE_ROLL` $\rightarrow$ `BUY_DECISION` $\rightarrow$ `POST_ROLL`), forced steps (`eng.step_auto`), and the opponent's entire turn collapse into a single learner-to-learner transition `(s_t, a_t, r_t, s_{t+1}, done)`, and confirm randomized seat assignment (`me` in `{0, 1}`) per episode.
-
-### Suggested Default
+### Implemented as
 * Collector owns one `monopoly.Engine(rules)` per environment and calls `eng.reset_auto(seed)` / `eng.step_auto(s, action)` so single-action forced steps are skipped automatically.
 * After the learner (`seat = me`) takes action `a_t`, Collector continues stepping the opponent via `opponent.select_actions(...)` + `eng.step_auto(...)` and accumulates intermediate rewards until `eng.current_player(s) == me` again or `eng.is_over(s)` becomes `True`.
 * Observations are ego-centric via `encode_baseline(s, me, groups=cfg.obs_groups)` so one policy plays both seats seamlessly.
@@ -86,9 +84,7 @@ class LearnerTransition:
 * **Owner:** Collector (`#18`) with GAE (`#20`)
 * **Provides:** Collector $\rightarrow$ GAE $\rightarrow$ PPO Update
 
-> **TODO (`#18`, `#20`):** Confirm that rollout buffers accumulate on CPU in time-major `(M, N)` layout, move to `device` once at the start of `learn()`, and flatten via `.reshape(M * N, ...)` for shuffled minibatch updates.
-
-### Suggested Default
+### Implemented as
 Time-major `(M, N, ...)` tensors (`M = num_steps`, `N = num_envs`) during GAE computation, flattened to `(M * N, ...)` when slicing shuffled minibatches in the PPO update:
 
 ```python
