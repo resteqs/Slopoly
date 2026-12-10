@@ -49,7 +49,8 @@ Package `slopoly_rl/`: one module per component, so owners don't edit the same f
 | `reward.py` | #20 | Reward |
 | `gae.py` | #20 | Reward, Rollout batch |
 | `ppo.py` | #21 | Rollout batch, Policy |
-| `evaluation.py` | #22 | Player |
+| `players.py` | #22 | Player |
+| `evaluation.py` | #22 | Evaluation harness |
 | `probes.py` | #23 | Learner transition |
 | `config.py` | #17 | Config |
 | `stubs.py` | #17 | stand-ins for every interface, for testing one component in isolation |

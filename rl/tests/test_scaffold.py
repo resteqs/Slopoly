@@ -16,6 +16,7 @@ def test_component_modules_import():
         "reward",
         "gae",
         "ppo",
+        "players",
         "evaluation",
         "probes",
         "config",
