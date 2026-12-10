@@ -21,12 +21,22 @@ def compute_gae(
         terminated   (M, N)  the game ended at s_{t+1}, the row below is a new game
         last_values  (N,)    V of the state after the last row, one per game
 
-    A game that reaches the turn limit counts as terminated (docs/rl_interfaces.md, Reward),
-    so the only unfinished games are the ones still running in the last row.
+    A game cut off at the turn limit is a draw and counts as terminated
+    (docs/rl_interfaces.md, Reward), so the only unfinished games are the ones still
+    running in the last row.
 
     Returns (advantages, returns), both (M, N), where returns = advantages + values.
     """
-    # V(s_{t+1}) for every row: the state a step leads to is the state the row below starts from. 
+    # Some wrong shapes would not fail below: with one game (N = 1), PyTorch broadcasting
+    # turns e.g. (M,) rewards and (M, 1) values into an (M, M) table without any error.
+    if not (rewards.shape == values.shape and values.shape == terminated.shape) or (
+        last_values.shape != values.shape[1:]
+    ):
+        raise ValueError(
+            "expected rewards, values, terminated of shape (M, N) and last_values of shape (N,)"
+        )
+
+    # V(s_{t+1}) for every row - the state an action leads to.
     # The last row has no row below, so it uses last_values.
     next_values = torch.cat([values[1:], last_values.unsqueeze(0)])
 

@@ -36,16 +36,24 @@ class TestSparseReward(unittest.TestCase):
                 )
                 self.assertEqual(result, expected)
 
-    def test_draw_has_zero_reward(self):
+    def test_turn_limit_is_a_draw_even_when_one_seat_is_richer(self):
         engine = Engine(RulesConfig(max_rounds=1))
         state = engine.reset(seed=42)
-        engine.force_dice([(1, 2), (1, 2)])
-        # Both seats decline the same street, ending the round with equal net worth.
-        for action in (ROLL, DECLINE_BUY, END_TURN, ROLL, DECLINE_BUY):
+        # Seat 0 pays €200 tax, seat 1 declines a street: seat 1 ends the round richer.
+        engine.force_dice([(1, 3), (1, 2)])
+        for action in (ROLL, END_TURN, ROLL, DECLINE_BUY):
             engine.step(state, action)
         before = state.copy()
 
         after, events = engine.step(state, END_TURN)
 
-        result = reward.compute_reward(before, END_TURN, events, after, 0, engine)
-        self.assertEqual(result, 0.0)
+        self.assertTrue(engine.is_over(after))
+        # The engine still names a winner by net worth...
+        self.assertEqual(after.winner, 1)
+        # ...but the reward ignores it: a cut-off game is a draw for both seats.
+        for seat in (0, 1):
+            with self.subTest(seat=seat):
+                result = reward.compute_reward(
+                    before, END_TURN, events, after, seat, engine
+                )
+                self.assertEqual(result, 0.0)

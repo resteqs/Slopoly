@@ -179,10 +179,8 @@ class ActorCriticPolicy(Protocol):
 * **Owner:** Reward / GAE (`#20`)
 * **Provides:** Reward Function $\rightarrow$ Collector $\rightarrow$ GAE
 
-> **TODO (`#20`):** Decide between pure terminal reward (`+1` win / `-1` loss / `0` draw) vs. potential-based net-worth shaping (`eng.net_worth(s, me)`), and confirm whether games ending at `rules.max_rounds` (`game_over` reason `"turn_limit"`, where `s.winner` is decided by net worth) set `terminated=True` (zero bootstrap) or `truncated=True` (bootstrap `V(s_{t+1})`).
-
-### Suggested Default
-1. **Reward signature:**
+### Implemented as
+1. **Reward signature** (`slopoly_rl/reward.py`). The collector calls it once per engine step, for the learner's and the opponent's steps, and sums the results into the row's reward. New rewards (net worth, personalities) only need a new function with this signature; GAE does not change.
    ```python
    def compute_reward(
        prev_state: "State",
@@ -193,8 +191,20 @@ class ActorCriticPolicy(Protocol):
        eng: "Engine",
    ) -> float: ...
    ```
-2. **Default signal:** Terminal outcome (`+1.0` if `next_state.winner == me`, `-1.0` if `next_state.winner == 1 - me`, `0.0` on draw `winner == -2` or non-terminal step).
-3. **Cutoff semantics:** Because Monopoly v1 resolves `turn_limit` (`s.turn >= rules.max_rounds * s.n_players`) into a definitive win/loss/draw by net worth (`eng.is_over(s) == True`, `s.winner != -1`), set `terminated = eng.is_over(s)` and `truncated = False`. GAE masks bootstrap values with `(1.0 - terminated.float())`.
+2. **v1 signal:** sparse outcome only. `+1.0` when the opponent goes bankrupt, `-1.0` when the learner does (`game_over` event with reason `"bankruptcy"`), `0.0` for every other step.
+3. **Turn limit = draw:** a game cut off at `rules.max_rounds` (`game_over` reason `"turn_limit"`) gives `0.0` to both seats, even though the engine still sets `s.winner` by net worth. It is a real end of the game, so the collector sets `terminated = eng.is_over(s)`. Nothing in v1 truncates (abandons a game that would have gone on), so `truncated` is always `False` and GAE ignores it.
+4. **GAE** (`slopoly_rl/gae.py`):
+   ```python
+   def compute_gae(
+       rewards: torch.Tensor,      # (M, N) batch.rewards
+       values: torch.Tensor,       # (M, N) batch.values
+       terminated: torch.Tensor,   # (M, N) batch.terminated
+       last_values: torch.Tensor,  # (N,)   policy.get_value(batch.next_obs), under no_grad
+       gamma: float,
+       gae_lambda: float,
+   ) -> tuple[torch.Tensor, torch.Tensor]: ...  # (advantages, returns), both (M, N)
+   ```
+   The value of the next state is `values[t + 1]`, and `last_values` for the last row. Where `terminated[t]` is set, neither the next value nor the next row's advantage is used, because the row below is a new game. Advantages are returned raw; the PPO update normalises them per minibatch.
 
 ---
 
