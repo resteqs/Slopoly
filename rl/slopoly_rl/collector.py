@@ -60,19 +60,40 @@ class RolloutBatch:
 class RolloutCollector:
     """Populates RolloutBatch"""
 
-    def __init__(self, cfg: RunConfig, reward_fn):
+    def __init__(
+        self,
+        cfg: RunConfig,
+        reward_fn,
+        env_factory=None,
+        encode=None,
+        n_seats: int = 2,
+    ):
+        """env_factory, encode and n_seats default to 2-player Monopoly. Probe
+        environments (probes.py) pass their own: env_factory() returns an object with
+        the Engine methods used here (reset_auto, step_auto, current_player, is_over,
+        legal_mask), encode(state, seat) returns the (D,) float32 observation, and
+        n_seats is how many seats the learner's seat is drawn from."""
 
         # Configure params that are fixed across collect steps
         self.cfg = cfg
         self.N = self.cfg.num_envs
         self.M = self.cfg.num_steps
+        self.n_seats = n_seats
 
         self.rules = RulesConfig(
             max_rounds=self.cfg.max_rounds,
             auto_single_action=self.cfg.auto_single_action,
         )
 
-        self.engines = [Engine(self.rules) for _ in range(self.N)]
+        if env_factory is None:
+            env_factory = lambda: Engine(self.rules)  # noqa: E731
+        if encode is None:
+            encode = lambda state, seat: encode_baseline(  # noqa: E731
+                state, seat, self.cfg.obs_groups, self.cfg.max_rounds
+            )
+        self.encode = encode
+
+        self.engines = [env_factory() for _ in range(self.N)]
         self.reward_fn = reward_fn
 
         seeds = np.random.SeedSequence(self.cfg.seed).spawn(self.N)
@@ -84,11 +105,9 @@ class RolloutCollector:
             for i in range(self.N)
         ]
 
-        self.me = [int(self.rngs[i].integers(0, 2)) for i in range(self.N)]
+        self.me = [int(self.rngs[i].integers(0, self.n_seats)) for i in range(self.N)]
 
-        self.D = encode_baseline(
-            self.states[0], self.me[0], self.cfg.obs_groups, self.cfg.max_rounds
-        ).shape[0]
+        self.D = self.encode(self.states[0], self.me[0]).shape[0]
 
     def collect(self, policy, opponent) -> RolloutBatch:
 
@@ -118,15 +137,7 @@ class RolloutCollector:
             # Batch all N learner observations and masks
             obs_batch = torch.from_numpy(
                 np.stack(
-                    [
-                        encode_baseline(
-                            self.states[i],
-                            self.me[i],
-                            self.cfg.obs_groups,
-                            self.cfg.max_rounds,
-                        )
-                        for i in range(self.N)
-                    ]
+                    [self.encode(self.states[i], self.me[i]) for i in range(self.N)]
                 )
             )
 
@@ -186,17 +197,7 @@ class RolloutCollector:
         # Setup state for step M-1 for next rollout collections
         next_terminated_buf = terminated_buf[self.M - 1]
         next_obs_buf = torch.from_numpy(
-            np.stack(
-                [
-                    encode_baseline(
-                        self.states[i],
-                        self.me[i],
-                        self.cfg.obs_groups,
-                        self.cfg.max_rounds,
-                    )
-                    for i in range(self.N)
-                ]
-            )
+            np.stack([self.encode(self.states[i], self.me[i]) for i in range(self.N)])
         )
 
         return RolloutBatch(
@@ -225,9 +226,7 @@ class RolloutCollector:
         # Loop opponent's actions until either the game ends or it is not the opponent's turn anymore
         while not eng.is_over(s) and eng.current_player(s) != self.me[i]:
             # Encode game state to get a player observation
-            opp_obs = encode_baseline(
-                s, opp_seat, self.cfg.obs_groups, self.cfg.max_rounds
-            ).reshape(1, -1)
+            opp_obs = self.encode(s, opp_seat).reshape(1, -1)
             opp_mask = eng.legal_mask(s).reshape(1, -1)
 
             # Let the opponent select an action
@@ -257,7 +256,7 @@ class RolloutCollector:
             self.states[i], _ = self.engines[i].reset_auto(
                 int(self.rngs[i].integers(0, 2**31))
             )
-            self.me[i] = int(self.rngs[i].integers(0, 2))
+            self.me[i] = int(self.rngs[i].integers(0, self.n_seats))
 
             # Play all opponent's moves until it is the agent's turn (if any)
             self._advance_opponent(i, opponent, accumulate_reward=False)
