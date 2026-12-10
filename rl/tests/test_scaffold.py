@@ -20,6 +20,5 @@ def test_component_modules_import():
         "evaluation",
         "probes",
         "config",
-        "stubs",
     ]:
         importlib.import_module(f"slopoly_rl.{name}")

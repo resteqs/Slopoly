@@ -53,6 +53,5 @@ Package `slopoly_rl/`: one module per component, so owners don't edit the same f
 | `evaluation.py` | #22 | Evaluation harness |
 | `probes.py` | #23 | Learner transition |
 | `config.py` | #17 | Config |
-| `stubs.py` | #17 | stand-ins for every interface, for testing one component in isolation |
 
 Tests go in `tests/` (`test_<module>.py`). W&B: team `slopoly`, project `slopoly-rl`.
