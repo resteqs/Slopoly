@@ -1,7 +1,6 @@
-from types import SimpleNamespace
-
 import torch
 
+from slopoly_rl.collector import RolloutBatch
 from slopoly_rl.config import RunConfig, seed_everything
 from slopoly_rl.network import ActorCritic
 from slopoly_rl.ppo import _policy_loss, ppo_update
@@ -29,7 +28,7 @@ def _fake_batch(M=4, N=2, D=10, seed=0):
     masks = torch.rand(M, N, 50, generator=g) > 0.3  # random legal masks
     masks[..., 0] = True  # guarantee at least one legal action
     actions = torch.argmax(masks.float(), dim=-1)  # a legal action per step
-    return SimpleNamespace(
+    return RolloutBatch(
         obs=obs,
         action_masks=masks,
         actions=actions,

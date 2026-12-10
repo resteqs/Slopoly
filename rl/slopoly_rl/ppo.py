@@ -1,11 +1,11 @@
 """PPO update step (#21). Interface: docs/rl_interfaces.md, Rollout batch + Policy."""
 
 from collections import defaultdict
-from typing import Any
 
 import torch
 from torch.optim import Optimizer
 
+from slopoly_rl.collector import RolloutBatch
 from slopoly_rl.config import RunConfig
 from slopoly_rl.network import ActorCritic
 
@@ -13,11 +13,11 @@ from slopoly_rl.network import ActorCritic
 def ppo_update(
     policy: ActorCritic,
     optimizer: Optimizer,
-    batch: Any,
+    batch: RolloutBatch,
     cfg: RunConfig,
     device: torch.device,
 ) -> dict[str, float]:
-    """One PPO update over a full rollout batch. batch: RolloutBatch from docs §2. Returns averaged diagnostics."""
+    """One PPO update over a full rollout batch (docs §2), after GAE has filled advantages and returns. Returns averaged diagnostics."""
     flat = _flatten_batch(batch, device)
     obs, masks, actions = flat["obs"], flat["action_masks"], flat["actions"]
     old_logp, adv_all, ret_all, old_v_all = (
@@ -73,8 +73,14 @@ def ppo_update(
 # --- helpers (one PPO "detail" each, unit-testable) ---
 
 
-def _flatten_batch(batch: Any, device: torch.device) -> dict[str, torch.Tensor]:
+def _flatten_batch(
+    batch: RolloutBatch, device: torch.device
+) -> dict[str, torch.Tensor]:
     """Move the time-major (M, N, ...) buffers to device and flatten to (B, ...)."""
+    if batch.advantages is None or batch.returns is None:
+        raise ValueError(
+            "RolloutBatch has no advantages/returns yet: run GAE before ppo_update"
+        )
     B = batch.obs.shape[0] * batch.obs.shape[1]
     return {
         "obs": batch.obs.to(device).reshape(B, -1),
