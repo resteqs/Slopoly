@@ -29,7 +29,10 @@ def ppo_update(
     B = obs.shape[0]
 
     diagnostics: defaultdict[str, list[float]] = defaultdict(list)
+    stop_early = False
     for _epoch in range(cfg.update_epochs):  # detail #6
+        if stop_early:
+            break
         indices = torch.randperm(B, device=device)  # fresh shuffle each epoch
         for start in range(0, B, cfg.minibatch_size):
             mb = indices[start : start + cfg.minibatch_size]
@@ -61,6 +64,10 @@ def ppo_update(
             diagnostics["entropy"].append(entropy.mean().item())
             diagnostics["approx_kl"].append(approx_kl.item())
             diagnostics["clip_fraction"].append(clip_frac.item())
+
+            if cfg.target_kl is not None and approx_kl > cfg.target_kl:
+                stop_early = True  # detail #12: KL early-stop
+                break
 
     with torch.no_grad():
         diagnostics["explained_variance"].append(
