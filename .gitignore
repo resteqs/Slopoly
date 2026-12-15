@@ -233,3 +233,6 @@ checkpoints/
 
 # Private notes (raw chat exports etc.)
 notes_material/private/
+
+# macOS
+.DS_Store
