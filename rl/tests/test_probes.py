@@ -84,7 +84,6 @@ EXPECTED = {
 }
 
 
-@pytest.mark.skip(reason="activate in #24: needs the training loop")
 @pytest.mark.parametrize("probe_cls", PROBES, ids=lambda c: c.__name__)
 def test_ppo_learns_probe(probe_cls):
     # #24 provides a function that trains a fresh ActorCritic on one probe for a few
