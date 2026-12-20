@@ -69,14 +69,13 @@ Two weeks, **Wednesday to Wednesday** (our meetings), starting 2026-11-11. Anton
 - **Retro** (15 min): what worked, what didn't, one change for the next sprint.
 
 ## Experiments
-RL work is experiment-driven. Use the **Experiment** issue form: hypothesis, setup (commit, config, seeds),
-metric, result, conclusion.
+RL work is experiment-driven. Plan each run in an **Experiment** issue (`type:experiment`: hypothesis, setup, metric) so it shows up on the sprint board.
+- **Results live in `experiments/`:** add one Jupyter notebook per experiment (`experiments/<NN>_<slug>.ipynb`) that pulls metrics from W&B and plots the results. Commit it with executed outputs so charts render on GitHub, add a row to [experiments/README.md](experiments/README.md), and close the issue via a PR (`Closes #n`). Keep text short and let the plots do the work.
 - **Tracking:** every training run logs to Weights & Biases (now CoreWeave Forge, academic plan): team **`slopoly`**,
   project **`slopoly-rl`** (`wandb.init(entity="slopoly", project="slopoly-rl")`), with its full config, seed and git
   commit. Set `slopoly` as your default team in your W&B user settings. Setup: #1.
 - **Models:** checkpoints are W&B Artifacts (`<model>:latest`, `:best`) and are never committed to Git. Self-play opponents are referenced by artifact name in the config.
 - **Replays:** log a Slopoly replay of an evaluation game every N updates, so we can watch play improve.
-- Link the W&B run in the experiment issue's result.
 
 ## Definition of Done
 - Acceptance criteria met, tests added or updated and passing (`uv run pytest`, `npm run typecheck`)
