@@ -93,7 +93,7 @@ def main(argv=None):
     rules = RulesConfig(max_rounds=a.max_rounds)
     eng = Engine(rules)
     a.out.parent.mkdir(parents=True, exist_ok=True)
-    with a.out.open("w") as f:
+    with a.out.open("w", encoding="utf-8") as f:
         for i in range(a.games):
             seed = a.seed + i
             acts = play_game(eng, seed, a.policy)

@@ -72,7 +72,7 @@ def replay_lines(
 def write_replay(path: Path, rules, seed, actions, players=None) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     n = 0
-    with path.open("w") as f:
+    with path.open("w", encoding="utf-8") as f:
         for line in replay_lines(rules, seed, actions, players):
             f.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
             n += 1
@@ -103,7 +103,7 @@ def main(argv=None):
     else:
         if not a.games:
             ap.error("give a games.jsonl file or --random")
-        with a.games.open() as f:
+        with a.games.open(encoding="utf-8") as f:
             for i, line in enumerate(f):
                 if i == a.index:
                     rec = json.loads(line)

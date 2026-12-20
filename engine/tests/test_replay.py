@@ -5,7 +5,7 @@ from helpers import *
 
 from monopoly import ActionSpace, Engine, RulesConfig
 from monopoly.encode import encode_baseline
-from monopoly.export_replay import main as export_main, replay_lines
+from monopoly.export_replay import main as export_main, replay_lines, write_replay
 from monopoly.random_play import main as play_main, play_game
 from monopoly.state import LAYOUT, STATE_LEN, State
 
@@ -90,7 +90,7 @@ def test_encoder_is_ego_centric():
 def test_games_log_export_roundtrip(tmp_path):
     log = tmp_path / "g.games.jsonl"
     play_main(["--games", "3", "--seed", "40", "--out", str(log)])
-    recs = [json.loads(l) for l in log.read_text().splitlines()]
+    recs = [json.loads(l) for l in log.read_text(encoding="utf-8").splitlines()]
     assert len(recs) == 3 and set(recs[0]) == {
         "engine_version",
         "rules",
@@ -99,7 +99,7 @@ def test_games_log_export_roundtrip(tmp_path):
     }
     out = tmp_path / "r.replay.jsonl"
     export_main([str(log), "--index", "1", "--out", str(out)])
-    lines = [json.loads(l) for l in out.read_text().splitlines()]
+    lines = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines()]
     rec = recs[1]
     final, _ = run(rec["seed"], rec["actions"])
     assert lines[-1]["state"] == final.to_replay_dict()
@@ -131,9 +131,21 @@ def test_random_shortcut_export(tmp_path):
     export_main(
         ["--random", "--seed", "5", "--policy", "sensible-random", "--out", str(out)]
     )
-    lines = [json.loads(l) for l in out.read_text().splitlines()]
+    lines = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines()]
     assert lines[0]["players"][0]["name"].startswith("Sensible")
     assert lines[-1]["state"]["phase"] == "GAME_OVER"
+
+
+def test_write_replay_utf8(tmp_path):
+    out = tmp_path / "unicode.replay.jsonl"
+    players = [
+        {"name": "Agent \u22121", "kind": "policy"},
+        {"name": "Zufall \u2014 B", "kind": "random"},
+    ]
+    n = write_replay(out, RulesConfig(), seed=0, actions=[], players=players)
+    assert n == 2
+    header = json.loads(out.read_text(encoding="utf-8").splitlines()[0])
+    assert header["players"] == players
 
 
 def test_advance_forced_and_auto():
