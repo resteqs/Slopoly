@@ -81,7 +81,7 @@ function ChartImpl({
       <div className="legend">
         {Array.from({ length: n }, (_, p) => (
           <span key={p}>
-            <i style={{ background: colors[p] }} />
+            <i style={{ background: colors[p % colors.length] }} />
             Spieler {p + 1}{' '}
             <b>
               <Rich text={euro(steps[idx].state.players[p].cash)} />
@@ -117,7 +117,7 @@ function ChartImpl({
         {paths.map((d, p) => (
           <g key={p} fill="none" strokeLinejoin="round">
             <path d={d} stroke="#000" strokeWidth="4" />
-            <path d={d} stroke={colors[p]} strokeWidth="2" />
+            <path d={d} stroke={colors[p % colors.length]} strokeWidth="2" />
           </g>
         ))}
         <line x1={cx} x2={cx} y1={T} y2={H - B} className="cursor" />
@@ -127,7 +127,7 @@ function ChartImpl({
             cx={cx}
             cy={Y(steps[idx].state.players[p].cash)}
             r="4"
-            fill={colors[p]}
+            fill={colors[p % colors.length]}
             stroke="#000"
             strokeWidth="1.6"
           />

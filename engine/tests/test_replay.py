@@ -94,6 +94,7 @@ def test_games_log_export_roundtrip(tmp_path):
     assert len(recs) == 3 and set(recs[0]) == {
         "engine_version",
         "rules",
+        "n_players",
         "seed",
         "actions",
     }

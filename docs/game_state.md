@@ -27,7 +27,7 @@ from day one and stay `0`, so enabling those rules later doesn't change the layo
 
 | Field | Shape | Meaning |
 |---|---|---|
-| `n_players` | 1 | 2 in v1 |
+| `n_players` | 1 | `2..4` (`reset(seed, n_players=2)`) |
 | `current_player` | 1 | seat index whose decision it is |
 | `phase` | 1 | see §3 |
 | `turn` | 1 | number of completed player turns (game is truncated after `rules.max_rounds` rounds = `max_rounds × n_players` turns) |
@@ -123,7 +123,7 @@ Hidden information (deck order, the RNG) is never encoded.
 
 Line 1 is the header:
 ```json
-{"type": "header", "schema": "monopoly-replay/1", "engine_version": "0.1.0",
+{"type": "header", "schema": "monopoly-replay/1", "engine_version": "0.3.0",
  "board": "board_de", "board_hash": "sha256:…", "seed": 42,
  "rules": {"max_rounds": 200, "bankruptcy": "immediate", "mortgages": false, "auctions": false,
            "trading": "off", "free_parking_cash": false, "auto_single_action": true},
@@ -159,18 +159,20 @@ The deck order is not written to replays (no spoilers); `card` events say which 
 ### 6.2 Training log — `*.games.jsonl` (compact)
 
 Logging every training game in full would be too big, so training writes one line per game:
-`{"engine_version", "rules", "seed", "actions": [int, …]}` (~1 KB). `python -m monopoly.export_replay`
+`{"engine_version", "rules", "n_players", "seed", "actions": [int, …]}` (~1 KB; `n_players` defaults to 2 if omitted in older logs). `python -m monopoly.export_replay`
 re-simulates chosen games into the viewer format. These logs only replay correctly on the same
 `engine_version` + `rules`, so export the games you care about; the viewer format is the permanent archive.
 
 ## 7. Net worth & end of game
 
 - Bankruptcy (v1 `"immediate"`): if a player owes more than their cash, they lose at once; their properties and
-  buildings return to the bank. With 2 players the other player wins.
-- Turn limit: after `max_rounds` completed rounds (every player had `max_rounds` turns) the game is truncated; the winner is the player with the highest
-  net worth = cash + purchase price of owned properties + build cost of buildings. Equal = draw (`winner = -2`).
+  buildings return to the bank and bankrupt seats are skipped in turn order. The game ends when one non-bankrupt player remains.
+- Turn limit: after `max_rounds` completed rounds (`max_rounds × n_players` player turns) the game is truncated; the winner is the non-bankrupt player with the highest
+  net worth = cash + purchase price of owned properties + build cost of buildings (bankrupt seats have 0 net worth). Equal = draw (`winner = -2`).
 
-## 8. Engine notes (clarifications made by the reference engine 0.1.0)
+## 8. Engine notes (clarifications made by the reference engine 0.1.0–0.3.0)
+
+- **Player count (0.3.0):** `Engine.reset(seed, n_players=2)` and `Engine.reset_auto(seed, n_players=2)` accept `n_players` in `2..4` (raising `ValueError` outside that range). Unused slots `n_players..3` stay zeroed. Turn order advances modulo `n_players` and skips bankrupt seats; the game ends when only one non-bankrupt player remains or `turn == max_rounds × n_players`. Collect/pay-each-player cards skip bankrupt seats.
 
 - **Doubles:** after a doubles roll the phase stays `POST_ROLL` (the §3 table, not the diagram's "back to PRE_ROLL");
   `ROLL` is legal and `END_TURN` is not while `doubles > 0` and the player is not in jail (official: you must roll again).

@@ -46,11 +46,15 @@ def sensible_choice(rnd: random.Random, s, acts: list) -> int:
 
 
 def play_game(
-    engine: Engine, seed: int, policy: str = "uniform", return_state: bool = False
+    engine: Engine,
+    seed: int,
+    policy: str = "uniform",
+    return_state: bool = False,
+    n_players: int = 2,
 ):
     """Play one game; returns the list of ALL action indices (and the final state if asked)."""
     rnd = random.Random(seed)
-    s = engine.reset(seed)
+    s = engine.reset(seed, n_players)
     legal = engine.legal_list
     apply_ = engine._apply
     actions: list[int] = []
@@ -71,10 +75,13 @@ def play_game(
     return (actions, s) if return_state else actions
 
 
-def game_record(rules: RulesConfig, seed: int, actions: list) -> dict:
+def game_record(
+    rules: RulesConfig, seed: int, actions: list, n_players: int = 2
+) -> dict:
     return {
         "engine_version": ENGINE_VERSION,
         "rules": rules.to_dict(),
+        "n_players": n_players,
         "seed": seed,
         "actions": actions,
     }
@@ -89,6 +96,7 @@ def main(argv=None):
         "--policy", default="uniform", choices=["uniform", "sensible-random"]
     )
     ap.add_argument("--max-rounds", type=int, default=200)
+    ap.add_argument("--players", type=int, default=2, choices=[2, 3, 4])
     a = ap.parse_args(argv)
     rules = RulesConfig(max_rounds=a.max_rounds)
     eng = Engine(rules)
@@ -96,9 +104,13 @@ def main(argv=None):
     with a.out.open("w", encoding="utf-8") as f:
         for i in range(a.games):
             seed = a.seed + i
-            acts = play_game(eng, seed, a.policy)
+            acts = play_game(eng, seed, a.policy, n_players=a.players)
             f.write(
-                json.dumps(game_record(rules, seed, acts), separators=(",", ":")) + "\n"
+                json.dumps(
+                    game_record(rules, seed, acts, n_players=a.players),
+                    separators=(",", ":"),
+                )
+                + "\n"
             )
     print(f"wrote {a.games} games to {a.out}", file=sys.stderr)
 

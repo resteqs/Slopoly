@@ -6,9 +6,9 @@ ROLL, END_TURN, BUY, DECLINE, PAY_FINE, USE_CARD = range(6)
 STREETS = DEFAULT_BOARD.streets_l
 
 
-def fresh(seed=0, rules=None):
+def fresh(seed=0, rules=None, n_players=2):
     eng = Engine(rules or RulesConfig())
-    return eng, eng.reset(seed)
+    return eng, eng.reset(seed, n_players)
 
 
 def build_a(space):
