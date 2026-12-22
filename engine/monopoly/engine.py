@@ -45,6 +45,7 @@ from .rules import RulesConfig
 from .state import (
     BUY_DECISION,
     GAME_OVER,
+    MAX_PLAYERS,
     O_BANKRUPT,
     O_BLD,
     O_CASH,
@@ -144,8 +145,10 @@ class Engine:
 
     # ------------------------------------------------------------------ public API
     def reset(self, seed: int, n_players: int = 2) -> State:
-        if n_players != 2:
-            raise NotImplementedError("v1 supports exactly 2 players")
+        if not 2 <= n_players <= MAX_PLAYERS:
+            raise ValueError(
+                f"n_players must be between 2 and {MAX_PLAYERS}, got {n_players}"
+            )
         self.rng = np.random.Generator(np.random.PCG64(seed))
         b = self.board
         s = State()
@@ -233,9 +236,9 @@ class Engine:
             events.extend(ev)
         return s, events
 
-    def reset_auto(self, seed: int):
+    def reset_auto(self, seed: int, n_players: int = 2):
         """reset() then run forced steps so the first state needs a real decision (or is over)."""
-        s = self.reset(seed)
+        s = self.reset(seed, n_players)
         events = []
         for _a, ev in self.advance_forced(s):
             events.extend(ev)
@@ -409,9 +412,10 @@ class Engine:
     def _game_over_limit(self, s, ev):
         m = s.m
         n = m[O_NP]
-        nw = [self.net_worth(s, i) for i in range(n)]
-        best = max(nw)
-        winners = [i for i in range(n) if nw[i] == best]
+        alive = [i for i in range(n) if not m[O_BANKRUPT + i]]
+        nw = [self.net_worth(s, i) if not m[O_BANKRUPT + i] else 0 for i in range(n)]
+        best = max(nw[i] for i in alive)
+        winners = [i for i in alive if nw[i] == best]
         w = winners[0] if len(winners) == 1 else -2
         m[O_WINNER] = w
         m[O_PHASE] = GAME_OVER
