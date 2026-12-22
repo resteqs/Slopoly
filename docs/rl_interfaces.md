@@ -46,6 +46,48 @@
 
 ---
 
+## Observation (N players)
+
+### Player ordering
+
+The observation puts the acting player (`me`) first, then lists opponents in **relative turn order**.
+For example, with four players and `me` in seat 2, the order is `[me, 3, 0, 1]`.
+Each slot has the same meaning from any seat, so the policy can reuse what it learns about the opponent who plays next without having to learn each seating arrangement separately.
+
+Relative ordering does not guarantee **permutation invariance**. Turn order can matter tactically in Monopoly, e.g the next opponent may buy the last available street in a colour group before other players can act. If we want the policy to make the same prediction regardless of how opponents are listed, we can use [Deep Sets](https://arxiv.org/abs/1703.06114) and include each opponent's relative turn position as a feature so the policy still knows who moves next.
+
+### Player slots and padding
+
+Always reserve four slots (`me` and three opponents) so the policy receives the same input size for 2–4 players. Fill the first `n_players` slots in relative seat order and pad the rest. Keep bankrupt players in their original relative slots so the remaining opponents and their property ownership channels stay aligned. The next opponent in turn order is the first active opponent after `me`.
+
+Each slot has an `active` flag. Set it to `1` for a player still in the game, even if they have zero cash. For unused or bankrupt slots, set `active` and all other player features to `0`, including the entire position vector. This prevents padding from looking like a player on Los and hides any cash left in the engine state after bankruptcy.
+
+Include the starting player count (`n_players`) once per observation. It distinguishes unused slots from eliminated players even when the active flags are identical.
+
+| Situation | `n_players` | `active` in relative slot order |
+|---|---:|---|
+| Two players, both active | 2 | `[1, 1, 0, 0]` |
+| Three players, all active | 3 | `[1, 1, 1, 0]` |
+| Four players, second opponent bankrupt | 4 | `[1, 1, 0, 1]` |
+| Four players, last two opponents bankrupt | 4 | `[1, 1, 0, 0]` |
+
+### Observation features and checkpoint compatibility
+* **Roadmap:** Multiplayer design [#41](https://github.com/resteqs/Slopoly/issues/41) · Encoding [#42](https://github.com/resteqs/Slopoly/issues/42) (yandevelop)
+
+For a fixed set of feature groups, use the same `float32[D]` layout for 2–4 players.
+Keep the [baseline](../engine/monopoly/encode.py) feature scales unless specified below.
+
+| Feature | Multiplayer encoding |
+|---|---|
+| Players | Encode position, cash, jail turns, jail cards and `active` for all four relative slots. Include `n_players` once. |
+| Ownership | Use five channels per space in the order `[me, opp1, opp2, opp3, bank]`. Set only the owner's channel to 1. Leave all five at 0 for non-ownable spaces. |
+| Turn progress | Use `turn / (max_rounds × n_players)`. Keep the starting player count in the denominator after eliminations. |
+| Shared features | Keep building levels, doubles, phase and bank supply once per observation. |
+
+A checkpoint trained on two-player games with this padded layout can run in four-player games if the feature order, scales and action mapping match. This enables continued training across table sizes, although the extra opponent slots were always zero during two-player training. Existing checkpoints trained with `encode_baseline` expect a smaller input and cannot use the multiplayer layout directly.
+
+---
+
 ## 1. Learner Transition
 * **Owner:** Collector (`#18`)
 * **Provides:** Collector $\rightarrow$ Rollout Batch
@@ -175,7 +217,45 @@ class ActorCriticPolicy(Protocol):
 * **Owner:** Reward / GAE (`#20`)
 * **Provides:** Reward Function $\rightarrow$ Collector $\rightarrow$ GAE
 
-### Implemented as
+### Reward per rank (2–4 players)
+* **Roadmap:** Multiplayer design [#41](https://github.com/resteqs/Slopoly/issues/41) · Rank reward [#44](https://github.com/resteqs/Slopoly/issues/44)
+
+Use **Option B (linear rank reward)** as the baseline. Each place gained is worth the same
+amount within a game, so the learner benefits from improving its finish even when it loses.
+Use the starting player count to select the column. Award the outcome once per player when
+their rank is settled. All other steps give zero.
+
+| Place | 2 players | 3 players | 4 players |
+|---|---:|---:|---:|
+| 1st | +1 | +1 | +1 |
+| 2nd | −1 | 0 | +1/3 |
+| 3rd | — | −1 | −1/3 |
+| 4th | — | — | −1 |
+
+Rewards sum to zero across the table for each player count. This keeps the average outcome
+at zero, although PPO does not require it. A positive reward for second place in a four-player
+game may favour consistent finishes over risky attempts to win.
+
+### Proposed reward ablation (4 players)
+* **Roadmap:** Ablation [#51](https://github.com/resteqs/Slopoly/issues/51) · Evaluation v2 [#45](https://github.com/resteqs/Slopoly/issues/45)
+
+Train a separate policy for each reward scheme to test how much weight to give winning.
+
+| Scheme | 1st | 2nd | 3rd | 4th | What it rewards |
+|---|---:|---:|---:|---:|---|
+| A — Win-based | +1 | −1/3 | −1/3 | −1/3 | Only winning improves the outcome |
+| B — Linear rank (baseline) | +1 | +1/3 | −1/3 | −1 | Equal gains for each place |
+| C — Extra weight on winning | +1 | 0 | −0.5 | −1 | Moving from second to first is worth twice any other one-place gain |
+
+Vary only the reward values. Use the same training budget, seeds, opponents, rules and PPO
+settings across runs. Rotate seats evenly and use the same evaluation seeds for each scheme.
+
+- **Win rate** — Report the fraction of games won against each fixed opponent lineup.
+- **Sample efficiency** — Compare win rates at equal numbers of learner decisions during training.
+- **Training stability** — Report the spread of win rates across training seeds at each evaluation.
+- **Generalization** — Evaluate final policies against opponent strategies excluded from training and checkpoint selection.
+
+### Current two-player implementation (v1)
 1. **Reward signature** (`slopoly_rl/reward.py`). The collector calls it once per engine step, for the learner's and the opponent's steps, and sums the results into the row's reward. New rewards (net worth, personalities) only need a new function with this signature; GAE does not change.
    ```python
    def compute_reward(
