@@ -1,6 +1,6 @@
 # RL Pipeline Interfaces
 
-> **Status:** All v1 (2-player) pipeline interfaces (`#17`–`#24`) are implemented in `rl/slopoly_rl/`. The v2 (2–4 player) observation and rank-reward designs (`#41`) are specified below alongside the current v1 contracts.
+> **Status:** All v1 (2-player) pipeline interfaces (`#17`–`#24`) are implemented in `rl/slopoly_rl/`. The v2 (2–4 player) observation, transition, seat-assignment, rank-reward, and auction designs (`#41`) are specified below alongside the current v1 contracts.
 
 ## Pipeline Overview
 
@@ -38,7 +38,8 @@
 | # | Section | What it settles | Module(s) | Status |
 |---|---|---|---|---|
 | — | **Observation (N players)** | Relative turn ordering, 4-slot padding, and checkpoint compatibility for 2–4 players | `engine/monopoly/encode.py` (`#41`, `#42`) | Design (v2) |
-| 1 | **Learner transition** | How multi-decision turns, forced steps (`step_auto`), opponent turns, and game end collapse into one step | `slopoly_rl/collector.py` (`#18`), `probes.py` (`#23`) | Implemented (v1) |
+| — | **Auctions (v2)** | Bidding order, discrete raise actions, auto-drop, and engine contract impact | `engine/monopoly/` + `encode.py` (`#41`) | Design (v2) |
+| 1 | **Learner transition** | How multi-decision turns, forced steps (`step_auto`), opponent turns, seat assignment, and elimination/game end collapse into one step | `slopoly_rl/collector.py` (`#18`), `probes.py` (`#23`) | Implemented (v1) · Design (v2) |
 | 2 | **Rollout batch** | Tensor shapes, dtypes, and devices handed from Collector to GAE and PPO Update | `slopoly_rl/collector.py` (`#18`), `gae.py` (`#20`) | Implemented (v1) |
 | 3 | **Policy** | Masked actor-critic interface (`act`, `evaluate_actions`, `get_value`) and PPO update step | `slopoly_rl/network.py` (`#19`), `ppo.py` (`#21`) | Implemented (v1) |
 | 4 | **Reward** | Reward function signature/signal, GAE, and v2 multiplayer rank rewards | `slopoly_rl/reward.py`, `gae.py` (`#20`, `#44`) | Implemented (v1) · Design (v2) |
@@ -61,7 +62,7 @@ Relative ordering does not guarantee **permutation invariance**. Turn order can 
 
 Always reserve four slots (`me` and three opponents) so the policy receives the same input size for 2–4 players. Fill the first `n_players` slots in relative seat order and pad the rest. Keep bankrupt players in their original relative slots so the remaining opponents and their property ownership channels stay aligned. The next opponent in turn order is the first active opponent after `me`.
 
-Each slot has an `active` flag. Set it to `1` for a player still in the game, even if they have zero cash. For unused or bankrupt slots, set `active` and all other player features to `0`, including the entire position vector. This prevents padding from looking like a player on Los and hides any cash left in the engine state after bankruptcy.
+Each slot has an `active` flag. Set it to `1` for a player still in the game, even if they have zero cash. For unused or bankrupt slots, set `active` and all other player features to `0`, including the entire position vector. This prevents padding from looking like a player on 'Los' and hides any cash left in the engine state after bankruptcy.
 
 Include the starting player count (`n_players`) once per observation. It distinguishes unused slots from eliminated players even when the active flags are identical.
 
@@ -90,12 +91,50 @@ A checkpoint trained on two-player games with this padded layout can run in four
 
 ---
 
+## Auctions (v2)
+
+* **Roadmap:** Multiplayer design [#41](https://github.com/resteqs/Slopoly/issues/41) · toggled via `RulesConfig(auctions=True)`
+
+### Rules and bidding order
+
+* **Trigger & eligibility:** Whenever a player lands on an unowned property and declines to buy it at list price (including when `cash < price`), an auction starts immediately. All active (non-bankrupt) players may participate, **including the player who declined**.
+* **Bidding order:** Fixed clockwise order matching the regular turn order, starting with the first active player **after** the player who declined.
+* **Starting price & discrete action space:** Bidding starts from `current_bid = 0` with a minimum opening bid of `10`. Four discrete actions extend the v1 action space (`50` → `54` when `rules.auctions = True`):
+  * `AUCTION_DROP` — withdraw from the current auction (cannot re-enter).
+  * `AUCTION_BID_10` (`+10`) — raise `current_bid` by `10` (opens bidding at `10` when `current_bid == 0`).
+  * `AUCTION_BID_50` (`+50`) — raise `current_bid` by `50`.
+  * `AUCTION_BID_100` (`+100`) — raise `current_bid` by `100`.
+* **Legal masking & auto-drop:** A raise `+k` is **illegal** if `cash < current_bid + k` (the player has not enough cash). When a player cannot afford the minimum raise, only `AUCTION_DROP` is legal; with `rules.auto_single_action = True`, the engine drops them automatically.
+* **Termination:**
+  * If all active players drop before any bid is placed, the property remains unowned (with the bank).
+  * Once at least one bid is placed and all other participating players have dropped, the remaining highest bidder wins immediately, pays `current_bid` to the bank, and receives the property. (If all other players drop before the last remaining player has acted, that player still gets one decision to drop or place an opening bid.)
+
+> **Contract note (`docs/game_state.md`):** Implementing auctions changes the engine/RL/viewer contract in [game_state.md](game_state.md). It requires a new `AUCTION` phase, auction state fields (`current_bid`, `highest_bidder`, per-seat `dropped` mask, `auction_space`), extended `ActionSpace(rules)` indices, new replay event types, a `schema`/`engine_version` bump, and auction features in the observation encoder so the policy can observe the current bid and active bidders.
+
+---
+
 ## 1. Learner Transition
 
 * **Owner:** Collector (`#18`) · **Module:** `slopoly_rl/collector.py` (reused by `slopoly_rl/probes.py`, `#23`)
 * **Provides:** Collector $\rightarrow$ Rollout Batch
 
-### Implemented as
+### Multiplayer design (v2)
+
+* **Roadmap:** Multiplayer design [#41](https://github.com/resteqs/Slopoly/issues/41)
+
+#### Multiplayer learner transition
+
+* The transition boundary stays the same as v1: all actions taken by all opponents between two learner decisions collapse into one `LearnerTransition`, accumulating any reward earned by `me` during those steps.
+* **Early termination on learner bankruptcy:** In 3–4 player games, if `me` goes bankrupt before `eng.is_over(s)` becomes `True`, `me`'s placement and rank reward are already settled and independent of how the remaining opponents finish. The collector therefore sets `terminated = eng.is_over(s) or bool(s.bankrupt[me])` and resets the environment immediately without simulating the remaining turns.
+* **Multiple opponents:** Rather than assuming a single opponent (`opp_seat = 1 - me`), the collector steps whichever opponent seat `eng.current_player(s)` is active, computing an ego-centric observation `encode(s, current_player)` for that seat. It supports both a shared opponent policy and heterogeneous opponent lineups across the remaining seats.
+
+#### Seat assignment
+
+* **Training:** On every reset, sample `me` uniformly from `range(n_players)`. Also shuffle/sample the opponents assigned to the remaining seats across episodes (e.g. mixing opponent lineups such as three `BuyOnly` bots or three past learner checkpoints) so relative opponent slots do not correlate with a fixed opponent identity.
+* **Evaluation:** Generalize v1 seat alternation (`eval_games % 2 == 0`) to `eval_games % n_players == 0` with `me = game_idx % n_players` over paired seeds so every seat is evaluated evenly.
+* **Table size (`n_players`):** Keep `n_players` fixed per run in `RunConfig` for v2. *Note:* a policy trained with a fixed `n_players` will not automatically generalize to arbitrary table sizes; training a single policy for any 2–4 player count requires sampling `n_players` per episode.
+
+### Implemented as (v1)
 
 * `RolloutCollector` owns one `monopoly.Engine(rules)` per environment (`N = cfg.num_envs`), seeded from `np.random.SeedSequence(cfg.seed).spawn(N)`, and calls `eng.reset_auto(seed)` / `eng.step_auto(s, action)` so single-action forced steps are skipped automatically.
 * On each game start/reset, the learner's seat (`me`) is sampled uniformly from `range(n_seats)` (`n_seats = 2` for 2-player Monopoly). Observations are ego-centric via `encode_baseline(s, me, cfg.obs_groups, cfg.max_rounds)` so one policy plays all seats seamlessly.
@@ -272,6 +311,14 @@ their rank is settled. All other steps give zero.
 Rewards sum to zero across the table for each player count. This keeps the average outcome
 at zero, although PPO does not require it. A positive reward for second place in a four-player
 game may favour consistent finishes over risky attempts to win.
+
+### Bankruptcy and turn-limit ranking (2-4 players)
+
+* **Bankruptcy:** Going bankrupt does not carry a fixed `-1` penalty; the learner simply receives the rank reward from the table above for the place achieved when eliminated (determined by how many players are still active at that moment).
+* **Ties & simultaneous bankruptcy:** If two or more players go bankrupt on the same step (e.g. a collect-from-each-player card) or tie on `net_worth` at the turn limit, they share those places and each receives the **average** of the tied rank rewards.
+* **Turn-limit finish (`reason == "turn_limit"`):**
+  * **Baseline:** Rank the remaining non-bankrupt players by `net_worth` into the unfilled places and award the corresponding rank rewards (averaging ties).
+  * **Ablation option:** Test replacing surviving players' turn-limit reward with a fixed value (e.g. `0.0` or a penalty to discourage overly long games). Any fixed turn-limit penalty must be **no lower than the lowest reward achievable by finishing a game normally** (and should be checked against the rank table so surviving to the turn limit is not rewarded worse than an earlier bankruptcy rank).
 
 ### Proposed reward ablation (4 players)
 
