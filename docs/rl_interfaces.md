@@ -1,6 +1,6 @@
 # RL Pipeline Interfaces
 
-> **Status:** Skeleton (`#17`) — Component owners: review your section, resolve the `TODO` guiding question, and merge your PR. If the suggested default works as-is, remove the `TODO` banner and keep the schema.
+> **Status:** All v1 (2-player) pipeline interfaces (`#17`–`#24`) are implemented in `rl/slopoly_rl/`. The v2 (2–4 player) observation and rank-reward designs (`#41`) are specified below alongside the current v1 contracts.
 
 ## Pipeline Overview
 
@@ -35,14 +35,15 @@
   └─────────────────────────────────────────────────────────────────────┘
 ```
 
-| # | Section | What it settles | Owner |
-|---|---|---|---|
-| 1 | **Learner transition** | How multi-decision turns, forced steps (`step_auto`), opponent turns, and game end collapse into one step | Collector (`#18`) |
-| 2 | **Rollout batch** | Tensor shapes, dtypes, and devices handed from Collector to GAE and PPO Update | Collector (`#18`) with GAE (`#20`) |
-| 3 | **Policy** | Network interface for masked action sampling (`act`) and scoring (`evaluate_actions`) | Network (`#19`) with Update (`#21`) |
-| 4 | **Reward** | Reward function signature/signal and terminal vs. `max_rounds` cutoff flags | Reward / GAE (`#20`) |
-| 5 | **Player** | Unified batched agent interface for random bots, scripted bots, checkpoints, and the learner | Evaluation (`#22`) (Complete) |
-| 6 | **Config** | Complete reproducibility config (seeds, git/engine provenance, rules, PPO hyperparameters) | `#17` (Complete) |
+| # | Section | What it settles | Module(s) | Status |
+|---|---|---|---|---|
+| — | **Observation (N players)** | Relative turn ordering, 4-slot padding, and checkpoint compatibility for 2–4 players | `engine/monopoly/encode.py` (`#41`, `#42`) | Design (v2) |
+| 1 | **Learner transition** | How multi-decision turns, forced steps (`step_auto`), opponent turns, and game end collapse into one step | `slopoly_rl/collector.py` (`#18`), `probes.py` (`#23`) | Implemented (v1) |
+| 2 | **Rollout batch** | Tensor shapes, dtypes, and devices handed from Collector to GAE and PPO Update | `slopoly_rl/collector.py` (`#18`), `gae.py` (`#20`) | Implemented (v1) |
+| 3 | **Policy** | Masked actor-critic interface (`act`, `evaluate_actions`, `get_value`) and PPO update step | `slopoly_rl/network.py` (`#19`), `ppo.py` (`#21`) | Implemented (v1) |
+| 4 | **Reward** | Reward function signature/signal, GAE, and v2 multiplayer rank rewards | `slopoly_rl/reward.py`, `gae.py` (`#20`, `#44`) | Implemented (v1) · Design (v2) |
+| 5 | **Player** | Unified batched agent protocol for bots, checkpoints, and the learner, plus evaluation harness | `slopoly_rl/players.py`, `evaluation.py` (`#22`) | Implemented (v1) |
+| 6 | **Config** | Immutable reproducibility config (seeds, git/engine provenance, rules, PPO hyperparameters) | `slopoly_rl/config.py` (`#17`) | Implemented (v1) |
 
 ---
 
@@ -72,6 +73,7 @@ Include the starting player count (`n_players`) once per observation. It disting
 | Four players, last two opponents bankrupt | 4 | `[1, 1, 0, 0]` |
 
 ### Observation features and checkpoint compatibility
+
 * **Roadmap:** Multiplayer design [#41](https://github.com/resteqs/Slopoly/issues/41) · Encoding [#42](https://github.com/resteqs/Slopoly/issues/42) (yandevelop)
 
 For a fixed set of feature groups, use the same `float32[D]` layout for 2–4 players.
@@ -89,13 +91,17 @@ A checkpoint trained on two-player games with this padded layout can run in four
 ---
 
 ## 1. Learner Transition
-* **Owner:** Collector (`#18`)
+
+* **Owner:** Collector (`#18`) · **Module:** `slopoly_rl/collector.py` (reused by `slopoly_rl/probes.py`, `#23`)
 * **Provides:** Collector $\rightarrow$ Rollout Batch
 
 ### Implemented as
-* Collector owns one `monopoly.Engine(rules)` per environment and calls `eng.reset_auto(seed)` / `eng.step_auto(s, action)` so single-action forced steps are skipped automatically.
-* After the learner (`seat = me`) takes action `a_t`, Collector continues stepping the opponent via `opponent.select_actions(...)` + `eng.step_auto(...)` and accumulates intermediate rewards until `eng.current_player(s) == me` again or `eng.is_over(s)` becomes `True`.
-* Observations are ego-centric via `encode_baseline(s, me, groups=cfg.obs_groups)` so one policy plays both seats seamlessly.
+
+* `RolloutCollector` owns one `monopoly.Engine(rules)` per environment (`N = cfg.num_envs`), seeded from `np.random.SeedSequence(cfg.seed).spawn(N)`, and calls `eng.reset_auto(seed)` / `eng.step_auto(s, action)` so single-action forced steps are skipped automatically.
+* On each game start/reset, the learner's seat (`me`) is sampled uniformly from `range(n_seats)` (`n_seats = 2` for 2-player Monopoly). Observations are ego-centric via `encode_baseline(s, me, cfg.obs_groups, cfg.max_rounds)` so one policy plays all seats seamlessly.
+* After the learner (`seat = me`) takes action `a_t`, Collector continues stepping the opponent via `opponent.select_actions(...)` + `eng.step_auto(...)` and accumulates intermediate rewards until `eng.current_player(s) == me` again or `eng.is_over(s)` becomes `True`. When a game finishes, Collector calls `opponent.reset([i])` and resets that environment immediately.
+* Optional `env_factory`, `encode`, and `n_seats` constructor arguments allow swapping Monopoly for single-seat probe environments (`slopoly_rl/probes.py`, via `collector_kwargs(...)`).
+* `LearnerTransition` defines the single-step transition schema; at runtime `RolloutCollector.collect(policy, opponent)` writes transitions directly into the pre-allocated `RolloutBatch` tensors.
 
 ```python
 from dataclasses import dataclass
@@ -104,30 +110,42 @@ import numpy as np
 
 @dataclass
 class LearnerTransition:
-    obs: np.ndarray  # shape: (D,), float32 — encode_baseline(s_t, me)
-    action_mask: np.ndarray  # shape: (50,), bool — eng.legal_mask(s_t)
-    action: int  # scalar in [0, 49] chosen by learner at t
-    log_prob: float  # log pi_old(action | obs) under masked distribution
-    value: float  # V_old(obs) predicted at decision t
-    reward: (
-        float  # accumulated reward from t until learner's next decision (or game end)
-    )
-    terminated: bool  # True when eng.is_over(s_{t+1}) is True
-    truncated: bool  # True only if externally cut off before eng.is_over(s_{t+1})
-    next_obs: np.ndarray  # shape: (D,), float32 — encode_baseline(s_{t+1}, me)
-    next_action_mask: (
-        np.ndarray
-    )  # shape: (50,), bool — eng.legal_mask(s_{t+1}) (all False if over)
+    obs: np.ndarray               # (D,), float32 — encode_baseline(s_t, me)
+    action_mask: np.ndarray       # (50,), bool — eng.legal_mask(s_t)
+    action: int                   # scalar in [0, 49] chosen by learner at t
+    log_prob: float               # log pi_old(action | obs) under masked distribution
+    value: float                  # V_old(obs) predicted at decision t
+    reward: float                 # accumulated reward from t until learner's next decision (or game end)
+    terminated: bool              # True when eng.is_over(s_{t+1}) is True
+    truncated: bool               # True only if externally cut off before eng.is_over(s_{t+1})
+    next_obs: np.ndarray          # (D,), float32 — encode_baseline(s_{t+1}, me)
+    next_action_mask: np.ndarray  # (50,), bool — eng.legal_mask(s_{t+1}) (all False if over)
+```
+
+```python
+class RolloutCollector:
+    def __init__(
+        self,
+        cfg: RunConfig,
+        reward_fn,
+        env_factory=None,
+        encode=None,
+        n_seats: int = 2,
+    ): ...
+
+    def collect(self, policy, opponent) -> RolloutBatch: ...
 ```
 
 ---
 
 ## 2. Rollout Batch
-* **Owner:** Collector (`#18`) with GAE (`#20`)
+
+* **Owner:** Collector (`#18`) with GAE (`#20`) · **Module:** `slopoly_rl/collector.py`
 * **Provides:** Collector $\rightarrow$ GAE $\rightarrow$ PPO Update
 
 ### Implemented as
-Time-major `(M, N, ...)` tensors (`M = num_steps`, `N = num_envs`) during GAE computation, flattened to `(M * N, ...)` when slicing shuffled minibatches in the PPO update:
+
+Time-major `(M, N, ...)` CPU tensors (`M = cfg.num_steps`, `N = cfg.num_envs`) produced by `RolloutCollector.collect`. The training loop (`slopoly_rl/train.py`) bootstraps `last_values = policy.get_value(batch.next_obs.to(device)).cpu()` under `torch.no_grad()`, calls `compute_gae(...)` to populate `batch.advantages` and `batch.returns`, and hands the batch to `ppo_update(...)`, which moves it to `device` and flattens `(M, N, ...)` to `(M * N, ...)` for shuffled minibatch epochs.
 
 ```python
 from dataclasses import dataclass
@@ -137,37 +155,39 @@ import torch
 @dataclass
 class RolloutBatch:
     # Populated by Collector (#18) — shape (M, N, ...)
-    obs: torch.Tensor  # (M, N, D), float32
-    action_masks: torch.Tensor  # (M, N, 50), bool
-    actions: torch.Tensor  # (M, N), int64
-    log_probs: torch.Tensor  # (M, N), float32
-    rewards: torch.Tensor  # (M, N), float32
-    terminated: torch.Tensor  # (M, N), bool
-    truncated: torch.Tensor  # (M, N), bool
-    values: torch.Tensor  # (M, N), float32
+    obs: torch.Tensor             # (M, N, D), float32
+    action_masks: torch.Tensor    # (M, N, 50), bool
+    actions: torch.Tensor         # (M, N), int64
+    log_probs: torch.Tensor       # (M, N), float32
+    rewards: torch.Tensor         # (M, N), float32
+    terminated: torch.Tensor      # (M, N), bool
+    truncated: torch.Tensor       # (M, N), bool
+    values: torch.Tensor          # (M, N), float32
 
     # Bootstrap state after step M-1 — shape (N, ...)
-    next_obs: torch.Tensor  # (N, D), float32
-    next_terminated: torch.Tensor  # (N,), bool
+    next_obs: torch.Tensor        # (N, D), float32
+    next_terminated: torch.Tensor # (N,), bool — equals terminated[M - 1]
     next_truncated: torch.Tensor  # (N,), bool
 
     # Populated by GAE (#20) — shape (M, N)
-    advantages: torch.Tensor | None = (
-        None  # (M, N), float32 (normalized per minibatch in Update)
-    )
-    returns: torch.Tensor | None = None  # (M, N), float32 (advantages + values)
+    advantages: torch.Tensor | None = None  # (M, N), float32 (normalized per minibatch in Update)
+    returns: torch.Tensor | None = None     # (M, N), float32 (advantages + values)
 ```
 
 ---
 
 ## 3. Policy
-* **Owner:** Network (`#19`) with Update (`#21`)
+
+* **Owner:** Network (`#19`) with Update (`#21`) · **Modules:** `slopoly_rl/network.py`, `slopoly_rl/ppo.py`
 * **Provides:** Network $\rightarrow$ Collector & PPO Update
 
-> **TODO (`#19`, `#21`):** Confirm logit-level invalid action masking (`logits.masked_fill(~action_mask, -1e9)`, matching `engine/README.md`) before `Categorical`, and confirm separate actor/critic MLPs with orthogonal initialization (`sqrt(2)` hidden gain, `0.01` actor head gain, `1.0` critic head gain).
+### Implemented as
 
-### Suggested Default
-A PyTorch `nn.Module` implementing `ActorCriticPolicy` over the 50-action space (`num_actions = 50`):
+`ActorCritic(obs_dim, num_actions=50, hidden_dim=256)` (`slopoly_rl/network.py`) is a PyTorch `nn.Module` with:
+* Separate actor and critic 2-hidden-layer `Tanh` MLPs (`obs_dim → hidden_dim → hidden_dim → out`).
+* Orthogonal weight initialization (`layer_init`) with `sqrt(2)` hidden gain, `0.01` actor head gain, `1.0` critic head gain, and `0.0` constant bias.
+* Logit-level invalid action masking (`MASK_VALUE = -1e9`, `logits.masked_fill(~legal_action_mask, MASK_VALUE)`) before constructing `torch.distributions.Categorical(logits=...)`.
+* `act(...)` does not wrap itself in `torch.no_grad()`; callers (`RolloutCollector`, `PolicyPlayer`) run it inside `with torch.no_grad():`.
 
 ```python
 from typing import Protocol
@@ -181,7 +201,7 @@ class ActorCriticPolicy(Protocol):
 
     def act(
         self,
-        obs: torch.Tensor,  # (B, D), float32
+        obs: torch.Tensor,          # (B, D), float32
         action_mask: torch.Tensor,  # (B, 50), bool
         deterministic: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -197,9 +217,9 @@ class ActorCriticPolicy(Protocol):
 
     def evaluate_actions(
         self,
-        obs: torch.Tensor,  # (B, D), float32
+        obs: torch.Tensor,          # (B, D), float32
         action_mask: torch.Tensor,  # (B, 50), bool
-        actions: torch.Tensor,  # (B,), int64
+        actions: torch.Tensor,      # (B,), int64
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Scores previously taken actions under current parameters.
@@ -211,13 +231,30 @@ class ActorCriticPolicy(Protocol):
         ...
 ```
 
+### PPO update (`slopoly_rl/ppo.py`)
+
+```python
+def ppo_update(
+    policy: ActorCritic,
+    optimizer: torch.optim.Optimizer,
+    batch: RolloutBatch,
+    cfg: RunConfig,
+    device: torch.device,
+) -> dict[str, float]: ...
+```
+
+Runs `cfg.update_epochs` shuffled epochs of size `cfg.minibatch_size` with optional per-minibatch advantage normalization (`cfg.norm_adv`), clipped surrogate loss (`cfg.clip_coef`), optional clipped value loss (`cfg.clip_vloss`), entropy bonus (`cfg.ent_coef`), global gradient norm clipping (`cfg.max_grad_norm`), and optional KL early-stopping (`cfg.target_kl`, k3 estimator). Returns averaged diagnostics:
+`policy_loss`, `value_loss`, `entropy`, `approx_kl`, `clip_fraction`, `explained_variance`.
+
 ---
 
 ## 4. Reward
-* **Owner:** Reward / GAE (`#20`)
+
+* **Owner:** Reward / GAE (`#20`) · **Modules:** `slopoly_rl/reward.py`, `slopoly_rl/gae.py`
 * **Provides:** Reward Function $\rightarrow$ Collector $\rightarrow$ GAE
 
 ### Reward per rank (2–4 players)
+
 * **Roadmap:** Multiplayer design [#41](https://github.com/resteqs/Slopoly/issues/41) · Rank reward [#44](https://github.com/resteqs/Slopoly/issues/44)
 
 Use **Option B (linear rank reward)** as the baseline. Each place gained is worth the same
@@ -237,6 +274,7 @@ at zero, although PPO does not require it. A positive reward for second place in
 game may favour consistent finishes over risky attempts to win.
 
 ### Proposed reward ablation (4 players)
+
 * **Roadmap:** Ablation [#51](https://github.com/resteqs/Slopoly/issues/51) · Evaluation v2 [#45](https://github.com/resteqs/Slopoly/issues/45)
 
 Train a separate policy for each reward scheme to test how much weight to give winning.
@@ -256,15 +294,16 @@ settings across runs. Rotate seats evenly and use the same evaluation seeds for 
 - **Generalization** — Evaluate final policies against opponent strategies excluded from training and checkpoint selection.
 
 ### Current two-player implementation (v1)
+
 1. **Reward signature** (`slopoly_rl/reward.py`). The collector calls it once per engine step, for the learner's and the opponent's steps, and sums the results into the row's reward. New rewards (net worth, personalities) only need a new function with this signature; GAE does not change.
    ```python
    def compute_reward(
-       prev_state: "State",
+       prev_state: State,
        action: int,
        events: list[dict],
-       next_state: "State",
+       next_state: State,
        me: int,
-       eng: "Engine",
+       eng: Engine,
    ) -> float: ...
    ```
 2. **v1 signal:** sparse outcome only. `+1.0` when the opponent goes bankrupt, `-1.0` when the learner does (`game_over` event with reason `"bankruptcy"`), `0.0` for every other step.
@@ -272,9 +311,9 @@ settings across runs. Rotate seats evenly and use the same evaluation seeds for 
 4. **GAE** (`slopoly_rl/gae.py`):
    ```python
    def compute_gae(
-       rewards: torch.Tensor,  # (M, N) batch.rewards
-       values: torch.Tensor,  # (M, N) batch.values
-       terminated: torch.Tensor,  # (M, N) batch.terminated
+       rewards: torch.Tensor,      # (M, N) batch.rewards
+       values: torch.Tensor,       # (M, N) batch.values
+       terminated: torch.Tensor,   # (M, N) batch.terminated
        last_values: torch.Tensor,  # (N,)   policy.get_value(batch.next_obs), under no_grad
        gamma: float,
        gae_lambda: float,
@@ -285,13 +324,15 @@ settings across runs. Rotate seats evenly and use the same evaluation seeds for 
 ---
 
 ## 5. Player
-* **Owner:** Evaluation (`#22`) (Complete)
+
+* **Owner:** Evaluation (`#22`) · **Modules:** `slopoly_rl/players.py`, `slopoly_rl/evaluation.py`
 * **Provides:** Agents (Random, Scripted, Frozen Checkpoint, Learner) $\rightarrow$ Collector & Arena
 
-Confirmed contract:
-- `select_actions` always takes batched `(B, D)` `float32` observations and `(B, 50)` `bool` legal masks and returns `(B,)` `int64` legal action indices (`action_mask[b, actions[b]] == True` for every `b`), sharing one vectorized path across both self-play rollouts (`#18`) and head-to-head evaluation (`#22`).
-- Random and pure-mask scripted baselines (`#22`), frozen checkpoints, and the active learner all conform to this single protocol.
-- Stateless bots/policies implement `reset(env_indices)` as a no-op; stateful players (e.g., future recurrent policies or per-env RNGs) reset only the given `env_indices` (or all envs when `None`).
+### Implemented as
+
+* `select_actions` always takes batched `(B, D)` `float32` observations and `(B, 50)` `bool` legal masks and returns `(B,)` `int64` legal action indices (`action_mask[b, actions[b]] == True` for every `b`), sharing one vectorized path across both rollouts (`#18`) and head-to-head evaluation (`#22`).
+* Concrete implementations in `slopoly_rl/players.py`: `RandomPlayer`, `BuyOnlyPlayer`, `BuyAndBuildPlayer`, and `PolicyPlayer` (wraps any `ActorCriticPolicy`, `deterministic=True` by default). Single-seat probes use `NoOpponent` (`slopoly_rl/probes.py`).
+* Stateless bots/policies implement `reset(env_indices)` as a no-op; stateful players reset only the given `env_indices` (or all envs when `None`).
 
 ```python
 from typing import Protocol
@@ -307,24 +348,32 @@ class Player(Protocol):
 
     def select_actions(
         self,
-        obs: np.ndarray,  # (B, D), float32
+        obs: np.ndarray,          # (B, D), float32
         action_mask: np.ndarray,  # (B, 50), bool
     ) -> np.ndarray:  # (B,), int64 — guaranteed legal (action_mask[b, a[b]] is True)
         ...
 ```
 
+### Evaluation harness (`slopoly_rl/evaluation.py`)
+
+* `evaluate_matchup(player, opponent, seeds, rules=None, obs_groups=("core", "bank", "exposure")) -> EvalResult` plays alternating seats (`game_idx % 2`) and returns an `EvalResult` (`opponent`, `n_games`, `wins`, `losses`, `draws`, `win_rate`, `draw_rate`, `ci_low`, `ci_high`, `turn_limit_rate`, `mean_game_length`, `mean_net_worth`) using 95% Wilson score confidence intervals (`win_rate_ci`).
+* `evaluate_against_baselines(player, *, n_games=1000, base_seed=100_042, baseline_seed=0, rules=None, obs_groups=...) -> list[EvalResult]` evaluates against `default_baselines()` (`RandomPlayer`, `BuyOnlyPlayer`, `BuyAndBuildPlayer`) over `default_eval_seeds(...)` (must be positive and even). `format_eval_table(player_name, results)` renders the summary table.
+
 ---
 
 ## 6. Config
-* **Owner:** `#17` (Complete)
+
+* **Owner:** `#17` · **Module:** `slopoly_rl/config.py`
 * **Provides:** Single immutable source of truth for exact run reproducibility, engine rules, and PPO hyperparameters.
+
+### Implemented as
 
 ```python
 from dataclasses import dataclass, field
 import random
 import subprocess
 import numpy as np
-import torch
+from monopoly import ENGINE_VERSION
 
 
 def _current_git_commit() -> tuple[str, bool]:
@@ -346,7 +395,7 @@ class RunConfig:
     torch_deterministic: bool = True
     git_commit: str = field(default_factory=lambda: _current_git_commit()[0])
     git_dirty: bool = field(default_factory=lambda: _current_git_commit()[1])
-    engine_version: str = "0.1.0"
+    engine_version: str = ENGINE_VERSION
 
     # --- Monopoly Engine & Observation ---
     num_actions: int = 50
@@ -402,9 +451,27 @@ class RunConfig:
         """Disjoint deterministic seed range for evaluation games."""
         return [self.seed + 100_000 + i for i in range(self.eval_episodes)]
 
+    def __post_init__(self) -> None:
+        if self.num_envs <= 0:
+            raise ValueError("The number of parallel environments must be positive")
+        if self.num_steps <= 0:
+            raise ValueError("The number of update steps must be positive")
+        if self.num_minibatches <= 0:
+            raise ValueError("The number of minibatches must be positive")
+        if self.total_timesteps <= 0:
+            raise ValueError("The number of timesteps must be positive")
+        if self.batch_size % self.num_minibatches != 0:
+            raise ValueError("Batchsize must be divisible by number of minibatches")
+        if self.eval_episodes % 2 != 0:
+            raise ValueError("The number of eval episodes must be divisible by 2")
+        if self.eval_games <= 0 or self.eval_games % 2 != 0:
+            raise ValueError("eval_games must be a positive even integer")
+
 
 def seed_everything(cfg: RunConfig) -> None:
     """Call once at entrypoint startup before creating engines or networks."""
+    import torch
+
     random.seed(cfg.seed)
     np.random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)
