@@ -52,6 +52,7 @@ Package `slopoly_rl/`: one module per component, so owners don't edit the same f
 | `players.py` | #22 | Player |
 | `evaluation.py` | #22 | Evaluation harness |
 | `probes.py` | #23 | Learner transition |
+| `inspection.py` | #68 | Policy, Player |
 | `config.py` | #17 | Config |
 
 Tests go in `tests/` (`test_<module>.py`). W&B: team `slopoly`, project `slopoly-rl`.
