@@ -15,7 +15,7 @@ from .engine import Engine
 from .random_play import play_game
 from .rules import ENGINE_VERSION, RulesConfig
 
-SCHEMA = "monopoly-replay/1"
+SCHEMA = "monopoly-replay/2"
 
 
 def replay_lines(
@@ -99,11 +99,14 @@ def main(argv=None):
         "--policy", default="uniform", choices=["uniform", "sensible-random"]
     )
     ap.add_argument("--max-rounds", type=int, default=200)
+    ap.add_argument(
+        "--auctions", action="store_true", help="enable auctions with --random"
+    )
     ap.add_argument("--players", type=int, default=2, choices=[2, 3, 4])
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
     if a.random:
-        rules = RulesConfig(max_rounds=a.max_rounds)
+        rules = RulesConfig(max_rounds=a.max_rounds, auctions=a.auctions)
         seed = a.seed
         n_players = a.players
         actions = play_game(Engine(rules), seed, a.policy, n_players=n_players)
@@ -113,6 +116,10 @@ def main(argv=None):
             for i in range(n_players)
         ]
     else:
+        if a.auctions:
+            ap.error(
+                "--auctions requires --random; training logs specify their own rules"
+            )
         if not a.games:
             ap.error("give a games.jsonl file or --random")
         with a.games.open(encoding="utf-8") as f:

@@ -126,7 +126,17 @@ class State:
             }
             for i in range(n)
         ]
+        auction = None
+        if self.phase == AUCTION:
+            auction = {
+                "space": self.auction_space,
+                "turn_player": self.auction_turn_player,
+                "current_bid": self.current_bid,
+                "highest_bidder": self.highest_bidder,
+                "dropped": [bool(value) for value in self.dropped[:n]],
+            }
         return {
+            "auction": auction,
             "turn": self.turn,
             "phase": PHASE_NAMES[self.phase],
             "current_player": self.current_player,

@@ -100,5 +100,7 @@ def test_list_price_purchase_does_not_start_auction_and_flag_defaults_off():
     roll(engine, state, 2, 3)
     _, events = engine.step(state, DECLINE)
     assert engine.actions.n == 50 and engine.legal_mask(state).shape == (50,)
+    with pytest.raises(ValueError, match="outside action space"):
+        engine.step(state, DROP)
     assert events == [{"type": "decline", "player": 0, "space": 5}]
     assert state.phase == POST_ROLL and state.owner[5] == -1

@@ -402,7 +402,9 @@ export function planStep(
           tick(p, at + dur * 0.85);
           break;
         }
+        case 'auction_end':
         case 'buy': {
+          if (e.type === 'auction_end' && typeof e.player !== 'number') break;
           const dur = DUR.deed * S;
           const space = num(e.space);
           const nd = notes(
@@ -428,7 +430,10 @@ export function planStep(
         }
         case 'cash': {
           const reason = String(e.reason ?? '');
-          if (['rent', 'tax', 'buy', 'salary', 'build', 'sell_building'].includes(reason)) break;
+          if (
+            ['rent', 'tax', 'buy', 'auction', 'salary', 'build', 'sell_building'].includes(reason)
+          )
+            break;
           const d = num(e.delta);
           if (!d) break;
           let to2: Party = 'bank',

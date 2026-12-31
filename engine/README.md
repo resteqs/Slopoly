@@ -1,6 +1,6 @@
-# monopoly engine (v1, reference implementation)
+# Monopoly engine
 
-Simplified 2-player German-edition Monopoly. Contract: [`../docs/game_state.md`](../docs/game_state.md).
+Simplified German-edition Monopoly for 2–4 players. Contract: [`../docs/game_state.md`](../docs/game_state.md).
 Pure Python + NumPy; one game = one `Engine` (it owns the RNG) + one `State` (flat `int32` buffer).
 
 ## Setup / tests
@@ -21,6 +21,13 @@ uv run --project engine python -m monopoly.bench --games 1000
 ```
 
 `--policy sensible-random` is a UI test-data generator (weighted random), not an agent.
+Pass `--auctions` to `random_play` or to `export_replay --random` to enable property auctions.
+For example, to generate a four-seat auction replay:
+
+```bash
+uv run --project engine python -m monopoly.export_replay --random --players 4 --auctions --seed 4 --out replays/auction.replay.jsonl
+```
+
 Training logs (`*.games.jsonl`) store **all** action indices (forced steps included): replaying
 `seed + actions` through `Engine.step` reproduces the game exactly. The exporter flags forced steps.
 Logs only replay on the same `engine_version` + rules.

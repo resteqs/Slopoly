@@ -1,6 +1,6 @@
 import { groups, spaces } from './boardData';
 
-export const SCHEMA = 'monopoly-replay/1';
+const SUPPORTED_SCHEMAS = ['monopoly-replay/1', 'monopoly-replay/2'];
 
 export interface PlayerInfo {
   name: string;
@@ -88,9 +88,9 @@ export function parseReplay(text: string): Replay {
     if (!header) {
       if (o.type !== 'header')
         throw new ReplayError('Die erste Zeile muss der Header sein (type: "header").');
-      if (o.schema !== SCHEMA) {
+      if (typeof o.schema !== 'string' || !SUPPORTED_SCHEMAS.includes(o.schema)) {
         throw new ReplayError(
-          `Unbekanntes Replay-Schema „${String(o.schema)}“ – erwartet wird „${SCHEMA}“.`,
+          `Unbekanntes Replay-Schema „${String(o.schema)}“ – unterstützt werden ${SUPPORTED_SCHEMAS.join(', ')}.`,
         );
       }
       const players = Array.isArray(o.players)
@@ -100,7 +100,7 @@ export function parseReplay(text: string): Replay {
               : { name: `Spieler ${i + 1}` },
           )
         : [];
-      header = { ...o, type: 'header', schema: SCHEMA, players } as ReplayHeader;
+      header = { ...o, type: 'header', schema: o.schema, players } as ReplayHeader;
       continue;
     }
     if (o.type !== 'step') continue;
