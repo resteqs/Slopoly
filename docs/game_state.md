@@ -1,4 +1,4 @@
-# Game State, Actions & Replay Format (v1)
+# Game State, Actions & Replay Format
 
 This document is the **contract** between the game engine (`engine/`), the RL code (yours),
 and the replay viewer (`viewer/`). If you change it, bump the version numbers mentioned below.
@@ -21,9 +21,9 @@ exposes named NumPy **views** into it (`s.cash[p]`, `s.owner[i]`, …), so code 
 `copy()` is a single memcpy and a batch of games is just `np.stack([s.buf for s in states])`
 (shape `[n_envs, STATE_LEN]`), ready for vectorisation or `torch.from_numpy`.
 
-Player slots are always `MAX_PLAYERS = 4`; unused slots are zero and `n_players` says how many are live.
-Fields for rules that are switched off in v1 (mortgages, Free-Parking pot, pending auction/trade) exist
-from day one and stay `0`, so enabling those rules later doesn't change the layout.
+Player slots are always `MAX_PLAYERS = 4`. `n_players` gives the number of seats in the game and
+unused slots are zero. Engine 0.4.0 appends the auction fields after the deck orders, preserving the
+offsets of existing fields. The flat buffer has the same layout with auctions enabled or disabled.
 
 | Field | Shape | Meaning |
 |---|---|---|
@@ -36,7 +36,7 @@ from day one and stay `0`, so enabling those rules later doesn't change the layo
 | `die1`, `die2` | 1 each | last roll (0 before the first roll) |
 | `houses_left`, `hotels_left` | 1 each | bank supply (32 / 12 at start) |
 | `pot` | 1 | Free-Parking pot (only if `rules.free_parking_cash`) |
-| `pending_kind`, `pending_space` | 1 each | pending buy decision / future auction or trade (`0` = none, `1` = buy offer) |
+| `pending_kind`, `pending_space` | 1 each | pending buy decision (`0` = none, `1` = buy offer) |
 | `winner` | 1 | `-1` while running; seat index; `-2` = draw |
 | `chance_ptr`, `community_ptr` | 1 each | index of the next card to draw |
 | `chance_jail_card_holder`, `community_jail_card_holder` | 1 each | seat that holds the deck's "get out of jail free" card, `-1` = in deck |
@@ -49,6 +49,11 @@ from day one and stay `0`, so enabling those rules later doesn't change the layo
 | `buildings` | 40 | `0..4` houses, `5` = hotel |
 | `mortgaged` | 40 | 0/1 (always 0 in v1) |
 | `chance_order`, `community_order` | 16 each | permutation of card indices (hidden information) |
+| `auction_space` | 1 | board index of the property up for auction, `-1` outside an auction |
+| `auction_turn_player` | 1 | seat whose regular turn resumes after the auction, `-1` outside an auction |
+| `current_bid` | 1 | standing bid, `0` until the first bid and outside an auction |
+| `highest_bidder` | 1 | seat leading the auction, `-1` before the first bid and outside an auction |
+| `dropped` | 4 | 0/1 per seat, cleared when the auction ends |
 
 Static data (names, prices, rents, colour groups, cards) is **not** part of the state. It lives in
 `engine/monopoly/data/board_de.json` and `cards_de.json`, which are read by both the engine and the viewer.
@@ -64,7 +69,7 @@ managing, roll now".
 ```
 PRE_ROLL ──ROLL──► (move, resolve space: rent/tax/cards/jail happen automatically as events)
    ▲                 │
-   │                 ├─ landed on unowned property ──► BUY_DECISION ──BUY / DECLINE_BUY──┐
+   │                 ├─ landed on unowned property ──► BUY_DECISION ──BUY / DECLINE_BUY*─┐
    │                 ▼                                                                    │
    │              POST_ROLL ◄───────────────────────────────────────────────────────────┘
    │                 │  rolled doubles (and not jailed): only ROLL (+ build/sell) is legal, END_TURN is not
@@ -77,6 +82,16 @@ PRE_ROLL ──ROLL──► (move, resolve space: rent/tax/cards/jail happen au
 | `BUY_DECISION` | 1 | `BUY` (if cash ≥ price), `DECLINE_BUY` |
 | `POST_ROLL` | 2 | `END_TURN` (or `ROLL` again after doubles), `BUILD(k)`, `SELL_BUILDING(k)` |
 | `GAME_OVER` | 3 | none |
+| `AUCTION` | 4 | `AUCTION_DROP` and affordable `AUCTION_BID_10`, `AUCTION_BID_50`, `AUCTION_BID_100` |
+
+\* With `RulesConfig(auctions=True)`, `DECLINE_BUY` starts an auction, including a forced decline when
+the list price is unaffordable. The first bidder is the next non-bankrupt seat clockwise from the player
+who declined. All non-bankrupt seats may bid, including the player who declined. `current_player` is the
+seat asked to bid or drop. Bidding starts at zero and the legal raise amounts are 10, 50 and 100. A raise
+is legal when the bidder can pay the resulting total. Dropping is permanent for this auction, and the
+highest bidder is skipped until outbid. If everyone drops before a bid, the bank keeps the property.
+When the highest bidder has no challengers, they pay the standing bid to the bank and receive the property.
+The original turn then resumes in `POST_ROLL`, with doubles and turn count preserved.
 
 - **Jail:** `ROLL` while in jail = try for doubles. Doubles → leave and move by the roll (no extra roll).
   Third failed attempt → pay the fine automatically and move. Rent is still collected while in jail.
@@ -86,10 +101,10 @@ PRE_ROLL ──ROLL──► (move, resolve space: rent/tax/cards/jail happen au
 ## 4. Actions
 
 Actions are identified by **name + argument**, e.g. `{"type": "BUILD", "space": 39}`. The integer
-index used by the network is generated from the rules config (`ActionSpace(rules)`), so adding trades or
-auctions later just adds entries. Replays always store the named form.
+index used by the network comes from `ActionSpace(rules)`. Optional rules append entries after the
+base actions. Replays always store the named form.
 
-v1 action space (50 discrete actions):
+Base action space (50 actions), followed by four additional actions when `rules.auctions` is enabled:
 
 | Index | Action | Argument |
 |---|---|---|
@@ -101,8 +116,12 @@ v1 action space (50 discrete actions):
 | 5 | `USE_JAIL_CARD` | – |
 | 6–27 | `BUILD` | street k = 0..21 (board order: 1, 3, 6, 8, 9, 11, …, 39) |
 | 28–49 | `SELL_BUILDING` | street k (half the house cost is refunded) |
+| 50 | `AUCTION_DROP` | – |
+| 51 | `AUCTION_BID_10` | – |
+| 52 | `AUCTION_BID_50` | – |
+| 53 | `AUCTION_BID_100` | – |
 
-`legal_mask(state) -> np.bool_[50]`. Building follows the official rules: own the whole colour group, build evenly,
+`legal_mask(state)` returns a boolean vector of length `engine.n_actions` (50 or 54). Building follows the official rules: own the whole colour group, build evenly,
 the bank must have supply, and a hotel replaces 4 houses (returning them to the bank).
 
 ## 5. Observation (baseline; the team owns this)
@@ -123,7 +142,7 @@ Hidden information (deck order, the RNG) is never encoded.
 
 Line 1 is the header:
 ```json
-{"type": "header", "schema": "monopoly-replay/1", "engine_version": "0.3.0",
+{"type": "header", "schema": "monopoly-replay/2", "engine_version": "0.4.0",
  "board": "board_de", "board_hash": "sha256:…", "seed": 42,
  "rules": {"max_rounds": 200, "bankruptcy": "immediate", "mortgages": false, "auctions": false,
            "trading": "off", "free_parking_cash": false, "auto_single_action": true},
@@ -143,16 +162,31 @@ Step `t = 0` has `action: null` and the initial state.
            "players": [{"cash": 1210, "position": 39, "jail_turns": 0, "jail_cards": 0, "bankrupt": false},
                        {"cash": 1390, "position": 12, "jail_turns": 0, "jail_cards": 0, "bankrupt": false}],
            "owner": [-1, 0, …], "buildings": [0, …], "mortgaged": [0, …],
-           "houses_left": 32, "hotels_left": 12, "pot": 0, "winner": -1},
+           "houses_left": 32, "hotels_left": 12, "pot": 0, "winner": -1, "auction": null},
  "agent": null}
 ```
 `agent` is optional, for later: `{"probs": {...}, "value": 0.12, "mask": [...]}`, so you can see what the policy was thinking.
 
-Event types (v1): `turn_start`, `dice`, `move`, `salary`, `buy`, `decline`, `rent`, `tax`, `card`,
+Base event types: `turn_start`, `dice`, `move`, `salary`, `buy`, `decline`, `rent`, `tax`, `card`,
 `jail` (`reason`: `three_doubles` | `go_to_jail` | `card`), `jail_release` (`how`: `doubles` | `fine` | `card` | `forced_fine`),
 `build`, `sell_building`, `cash` (every cash change, with `reason`), `bankrupt`, `game_over`
 (`winner`, `reason`: `bankruptcy` | `turn_limit`, `net_worth`). **Viewers must render unknown event
 types as plain text**, so newer engines don't break older viewers.
+
+In schema 2, `state.auction` is `null` outside an auction. In `AUCTION` it contains `space`,
+`turn_player` (the original seat), `current_bid`, `highest_bidder` (`-1` before the first bid),
+and `dropped` (one boolean per seat). As on any step, `step.player` is the seat that took the action
+and `state.current_player` is the seat making the next decision.
+
+| Auction event | Fields besides `type` |
+|---|---|
+| `auction_start` | `player` (seat that declined), `space`; follows `decline` |
+| `auction_bid` | `player`, `space`, `amount` (new total bid) |
+| `auction_drop` | `player`, `space` |
+| `auction_end` | `space`, `price`, and `player` (winner) on sale; without a sale the price is 0 and `player` is omitted |
+
+A sale also emits a `cash` event with reason `auction` and delta `-price`. A bid alone does not deduct cash.
+The viewer reads both `monopoly-replay/1` and `monopoly-replay/2` archives.
 
 The deck order is not written to replays (no spoilers); `card` events say which card was drawn.
 
@@ -178,7 +212,7 @@ re-simulates chosen games into the viewer format. These logs only replay correct
   `ROLL` is legal and `END_TURN` is not while `doubles > 0` and the player is not in jail (official: you must roll again).
   Leaving jail by doubles gives no extra roll (`doubles` stays 0); being sent to jail ends the turn.
 - **Buy offers:** `BUY_DECISION` is always entered on an unowned property; if cash < price only `DECLINE_BUY` is legal
-  (a forced step). Declined property stays with the bank.
+  (a forced step). With auctions disabled, declined property stays with the bank.
 - **Jail:** `jail_turns` goes 1 -> 2 -> 3 on failed rolls; a failed roll on turn 3 pays the fine (`jail_release`
   `forced_fine`) and moves. `PAY_JAIL_FINE` is legal only with cash >= 50 (`ROLL` is always legal). Sending a player to jail emits a
   `move` event to space 10 followed by `jail`. Building/selling is allowed while in jail.

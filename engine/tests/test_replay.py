@@ -108,7 +108,7 @@ def test_games_log_export_roundtrip(tmp_path):
     h = lines[0]
     assert (
         h["type"] == "header"
-        and h["schema"] == "monopoly-replay/1"
+        and h["schema"] == "monopoly-replay/2"
         and h["board_hash"].startswith("sha256:")
     )
     assert h["rules"] == RulesConfig().to_dict() and h["seed"] == rec["seed"]
@@ -157,3 +157,27 @@ def test_advance_forced_and_auto():
     eng2 = Engine(RulesConfig())
     s2, _ = eng2.reset_auto(1)
     assert np.array_equal(s.buf, s2.buf)
+
+
+def test_auction_replay_identifies_the_bidder_winner_and_resumed_turn():
+    # Seed 4 opens with 2+3 (station 5). Seat 1 bids 50, seats 2, 3 and 0 drop.
+    rules = RulesConfig(auctions=True)
+    header, initial, _, decline, bid, _, _, close = replay_lines(
+        rules, seed=4, actions=[0, 3, 52, 50, 50, 50], n_players=4
+    )
+    assert header["schema"] == "monopoly-replay/2"
+    assert header["engine_version"] == "0.4.0"
+    assert initial["state"]["auction"] is None
+    assert decline["player"] == 0 and decline["state"]["current_player"] == 1
+    assert bid["player"] == 1 and bid["state"]["current_player"] == 2
+    assert bid["state"]["auction"] == {
+        "space": 5,
+        "turn_player": 0,
+        "current_bid": 50,
+        "highest_bidder": 1,
+        "dropped": [False, False, False, False],
+    }
+    assert close["player"] == 0 and close["events"][-2]["player"] == 1
+    assert close["state"]["auction"] is None
+    assert close["state"]["current_player"] == 0 and close["state"]["owner"][5] == 1
+    assert close["state"]["players"][1]["cash"] == 1450

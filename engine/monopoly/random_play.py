@@ -16,10 +16,11 @@ import random
 import sys
 from pathlib import Path
 
+from .actions import AUCTION_DROP, SELL_BASE
 from .data import DEFAULT_BOARD
 from .engine import Engine
 from .rules import ENGINE_VERSION, RulesConfig
-from .state import O_CASH, O_CUR
+from .state import AUCTION, O_CASH, O_CUR
 
 _HC = DEFAULT_BOARD.house_cost_l
 _STREETS = DEFAULT_BOARD.streets_l
@@ -29,6 +30,8 @@ def sensible_choice(rnd: random.Random, s, acts: list) -> int:
     """Weighted random: BUY 0.8, BUILD 0.3 if cash after > 200, SELL only if cash < 100."""
     if len(acts) == 1:
         return acts[0]
+    if s.phase == AUCTION:
+        return rnd.choice(acts)
     cash = s.m[O_CASH + s.m[O_CUR]]
     if 2 in acts:
         return 2 if rnd.random() < 0.8 else 3
@@ -39,7 +42,7 @@ def sensible_choice(rnd: random.Random, s, acts: list) -> int:
     builds = [a for a in acts if 6 <= a < 28 and cash - _HC[_STREETS[a - 6]] > 200]
     if builds and rnd.random() < 0.3:
         return rnd.choice(builds)
-    sells = [a for a in acts if a >= 28]
+    sells = [a for a in acts if SELL_BASE <= a < AUCTION_DROP]
     if sells and cash < 100 and rnd.random() < 0.5:
         return rnd.choice(sells)
     return 0 if 0 in acts else 1
@@ -96,9 +99,10 @@ def main(argv=None):
         "--policy", default="uniform", choices=["uniform", "sensible-random"]
     )
     ap.add_argument("--max-rounds", type=int, default=200)
+    ap.add_argument("--auctions", action="store_true", help="enable property auctions")
     ap.add_argument("--players", type=int, default=2, choices=[2, 3, 4])
     a = ap.parse_args(argv)
-    rules = RulesConfig(max_rounds=a.max_rounds)
+    rules = RulesConfig(max_rounds=a.max_rounds, auctions=a.auctions)
     eng = Engine(rules)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     with a.out.open("w", encoding="utf-8") as f:

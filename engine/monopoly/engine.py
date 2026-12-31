@@ -4,7 +4,7 @@ Usage (the 4 calls)::
 
     eng = Engine(RulesConfig())
     s = eng.reset(seed)
-    mask = eng.legal_mask(s)          # np.bool_[50]
+    mask = eng.legal_mask(s)          # np.bool_[eng.n_actions]
     s, events = eng.step(s, action)   # mutates and returns s
     p = eng.current_player(s)
 
@@ -19,7 +19,8 @@ from typing import Iterator
 
 import numpy as np
 
-from .actions import BUILD_BASE, N_ACTIONS_V1, SELL_BASE, ActionSpace
+from . import auction
+from .actions import AUCTION_DROP, BUILD_BASE, SELL_BASE, ActionSpace
 from .data import (
     DEFAULT_BOARD,
     DEFAULT_CARDS,
@@ -43,6 +44,7 @@ from .data import (
 )
 from .rules import RulesConfig
 from .state import (
+    AUCTION,
     BUY_DECISION,
     GAME_OVER,
     MAX_PLAYERS,
@@ -127,7 +129,6 @@ class Engine:
         self.cards = cards or DEFAULT_CARDS
         self.actions = ActionSpace(self.rules, self.board)
         self.n_actions = self.actions.n
-        assert self.n_actions == N_ACTIONS_V1
         b = self.board
         self._groups_build = []
         for g in range(8):
@@ -183,6 +184,8 @@ class Engine:
         if ph == GAME_OVER:
             return []
         p = m[O_CUR]
+        if ph == AUCTION:
+            return auction.legal_actions(s)
         if ph == BUY_DECISION:
             if m[O_CASH + p] >= self.board.price_l[m[O_PSPACE]]:
                 return [2, 3]
@@ -212,6 +215,8 @@ class Engine:
         if check:
             if s.m[O_PHASE] == GAME_OVER:
                 raise ValueError("game is over")
+            if not 0 <= action < self.n_actions:
+                raise ValueError(f"action {action} outside action space")
             if action not in self.legal_list(s):
                 raise ValueError(
                     f"illegal action {action} ({self.actions.action(action)}) in phase "
@@ -300,6 +305,8 @@ class Engine:
             m[O_PSPACE] = 0
             m[O_PHASE] = POST_ROLL
             ev.append({"type": "decline", "player": p, "space": sp})
+            if self.rules.auctions:
+                auction.start(s, ev, p, sp)
         elif a == 4:
             m[O_JT + p] = 0
             fine = self.board.jail_fine
@@ -316,8 +323,10 @@ class Engine:
             ev.append({"type": "jail_release", "player": p, "how": "card"})
         elif a < SELL_BASE:
             self._build(s, ev, p, a - BUILD_BASE)
-        else:
+        elif a < AUCTION_DROP:
             self._sell(s, ev, p, a - SELL_BASE)
+        else:
+            auction.act(s, ev, p, a)
         m[O_STEP] += 1
         return ev
 

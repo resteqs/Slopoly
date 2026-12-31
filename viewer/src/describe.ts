@@ -44,6 +44,7 @@ const COVERED_CASH = new Set([
   'rent',
   'tax',
   'buy',
+  'auction',
   'salary',
   'build',
   'sell_building',
@@ -61,6 +62,10 @@ const ACTIONS: Record<string, string> = {
   USE_JAIL_CARD: 'Befreiungskarte',
   BUILD: 'Bauen',
   SELL_BUILDING: 'Haus verkaufen',
+  AUCTION_DROP: 'Auktion verlassen',
+  AUCTION_BID_10: 'Gebot um 10 erhöhen',
+  AUCTION_BID_50: 'Gebot um 50 erhöhen',
+  AUCTION_BID_100: 'Gebot um 100 erhöhen',
 };
 export function actionLabel(step: Step): string {
   if (!step.action) return 'Start';
@@ -127,6 +132,30 @@ export function describeStep(step: Step, h: ReplayHeader): Line[] {
           break;
         case 'decline':
           out.push({ text: `${P} kauft ${sp(e.space)} nicht`, player: e.player });
+          break;
+        case 'auction_start':
+          out.push({ text: `Auktion für ${sp(e.space)} beginnt` });
+          break;
+        case 'auction_bid':
+          out.push({
+            text: `${P} bietet ${money(e.amount)} für ${sp(e.space)}`,
+            player: e.player,
+          });
+          break;
+        case 'auction_drop':
+          out.push({
+            text: `${P} steigt bei der Auktion für ${sp(e.space)} aus`,
+            player: e.player,
+          });
+          break;
+        case 'auction_end':
+          out.push({
+            text:
+              typeof e.player === 'number'
+                ? `${P} ersteigert ${sp(e.space)} für ${money(e.price)}`
+                : `Auktion endet ohne Gebot: ${sp(e.space)} bleibt bei der Bank`,
+            player: e.player,
+          });
           break;
         case 'rent':
           out.push({

@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 
 MAX_PLAYERS = 4
-PRE_ROLL, BUY_DECISION, POST_ROLL, GAME_OVER = range(4)
-PHASE_NAMES = ["PRE_ROLL", "BUY_DECISION", "POST_ROLL", "GAME_OVER"]
+PRE_ROLL, BUY_DECISION, POST_ROLL, GAME_OVER, AUCTION = range(5)
+PHASE_NAMES = ["PRE_ROLL", "BUY_DECISION", "POST_ROLL", "GAME_OVER", "AUCTION"]
 
 _FIELDS = [
     ("n_players", 1),
@@ -37,6 +37,11 @@ _FIELDS = [
     ("mortgaged", 40),
     ("chance_order", 16),
     ("community_order", 16),
+    ("auction_space", 1),
+    ("auction_turn_player", 1),
+    ("current_bid", 1),
+    ("highest_bidder", 1),
+    ("dropped", MAX_PLAYERS),
 ]
 LAYOUT: dict[str, tuple[int, int]] = {}
 _off = 0
@@ -97,6 +102,8 @@ class State:
     def __init__(self, buf: np.ndarray | None = None):
         if buf is None:
             buf = np.zeros(STATE_LEN, dtype=np.int32)
+            for name in ("auction_space", "auction_turn_player", "highest_bidder"):
+                buf[LAYOUT[name][0]] = -1
         assert buf.dtype == np.int32 and buf.shape == (STATE_LEN,)
         self.buf = buf
         self.m = memoryview(buf)  # fast python-int access for the engine
@@ -119,7 +126,17 @@ class State:
             }
             for i in range(n)
         ]
+        auction = None
+        if self.phase == AUCTION:
+            auction = {
+                "space": self.auction_space,
+                "turn_player": self.auction_turn_player,
+                "current_bid": self.current_bid,
+                "highest_bidder": self.highest_bidder,
+                "dropped": [bool(value) for value in self.dropped[:n]],
+            }
         return {
+            "auction": auction,
             "turn": self.turn,
             "phase": PHASE_NAMES[self.phase],
             "current_player": self.current_player,
