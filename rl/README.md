@@ -56,3 +56,21 @@ Package `slopoly_rl/`: one module per component, so owners don't edit the same f
 | `config.py` | #17 | Config |
 
 Tests go in `tests/` (`test_<module>.py`). W&B: team `slopoly`, project `slopoly-rl`.
+
+## Play against a trained model
+
+From the repository root:
+
+```bash
+uv run --project rl python -m slopoly_rl.play --opponents best-2p,random
+uv run --project rl python -m slopoly_rl.play --opponents checkpoints/my-run/best.pt
+```
+
+Choose a move by number. The tool takes forced moves for you. Enter `q` to stop and save the game so far.
+Open the resulting file from `replays/` in the viewer, or choose its location with `--out`.
+
+Use one to three opponents separated by commas. Built-in bots are `random`, `buy_only`, and
+`buy_and_build`. You can also use a local checkpoint path or a W&B model reference such as
+`slopoly/slopoly-rl/m1_ppo_seed44:best`. The shortcut `best-2p` loads that M1 checkpoint.
+Sign in to W&B before loading a remote model. A two-player model at a larger table still sees
+only one opponent at a time through the current observation format.
